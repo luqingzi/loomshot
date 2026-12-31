@@ -75,7 +75,7 @@ enum Pref {
     }
 
     static var deleteOriginals: Bool {
-        get { d.object(forKey: PrefKey.deleteOriginals) == nil ? true : d.bool(forKey: PrefKey.deleteOriginals) }
+        get { d.object(forKey: PrefKey.deleteOriginals) == nil ? false : d.bool(forKey: PrefKey.deleteOriginals) }
         set { d.set(newValue, forKey: PrefKey.deleteOriginals) }
     }
 
