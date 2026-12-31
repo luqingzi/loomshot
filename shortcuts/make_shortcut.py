@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
 # 生成 LoomShot 一键长截图.shortcut（未签名）：
-#   截屏触发的自动化 → 获取长截图 → 找「LoomShot 原图」相册的照片 → 删除照片
-# 删除交给快捷指令的「删除照片」动作，配合系统「允许删除时无须确认」即可静默清理原截图。
+#   截屏触发的自动化 → 获取长截图
+# 安全说明（v1.3.3）：快捷指令只负责触发拼接，绝不包含任何「删除照片」动作。
+# 旧版本里的「寻找相簿 → 删除照片」因相册筛选条件在 iOS 上不生效，曾把整个相册删掉，已彻底移除。
 import plistlib, uuid, sys
 
 def U():
     return str(uuid.uuid4()).upper()
 
 intent_uuid = U()
-find_uuid = U()
-delete_uuid = U()
 trigger_uuid = U()
-
-ALBUM = "LoomShot 原图"
 
 root = {
     "WFWorkflowIcon": {
@@ -29,43 +26,6 @@ root = {
                     "AppIntentIdentifier": "GetLongScreenshotIntent",
                     "Name": "LoomShot",
                     "TeamIdentifier": "0000000000",
-                },
-            },
-        },
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.filter.photos",
-            "WFWorkflowActionParameters": {
-                "UUID": find_uuid,
-                "WFContentItemFilter": {
-                    "Value": {
-                        "WFActionParameterFilterPrefix": 1,
-                        "WFContentPredicateBoundedDate": False,
-                        "WFActionParameterFilterTemplates": [
-                            {
-                                "Operator": 4,
-                                "Property": "Album",
-                                "Removable": True,
-                                "Values": {"String": ALBUM, "Unit": 4},
-                            }
-                        ],
-                    },
-                    "WFSerializationType": "WFContentPredicateTableTemplate",
-                },
-                "WFContentItemSortProperty": "Date Taken",
-                "WFContentItemSortOrder": "Latest First",
-            },
-        },
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.deletephotos",
-            "WFWorkflowActionParameters": {
-                "UUID": delete_uuid,
-                "photos": {
-                    "Value": {
-                        "OutputName": "Photos",
-                        "OutputUUID": find_uuid,
-                        "Type": "ActionOutput",
-                    },
-                    "WFSerializationType": "WFTextTokenAttachment",
                 },
             },
         },
