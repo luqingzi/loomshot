@@ -137,7 +137,7 @@ struct LoomShotApp: App {
                 .onOpenURL { url in
                     if url.scheme == "loomshot" {
                         Task { @MainActor in
-                            if let d = model.draft { await model.openDraft() }
+                            if model.draft != nil { await model.openDraft() }
                         }
                     }
                 }

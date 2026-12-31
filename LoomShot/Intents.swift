@@ -1,5 +1,6 @@
 import Foundation
 import AppIntents
+import UniformTypeIdentifiers
 
 enum LoomIntentError: LocalizedError {
     case noResult(String)
@@ -28,18 +29,22 @@ struct GetLongScreenshotIntent: AppIntent {
 
         let out = await StitchRunner.runAuto()
 
-        if let rec = out.record, let url = LoomStore.exportURL(rec) {
-            let file = try IntentFile(contentsOf: url)
+        if let rec = out.record, let file = makeFile(rec) {
             return .result(value: file, dialog: IntentDialog("\(out.message)"))
         }
 
         // 没有新的长图：把最近一次的长图返回去，方便快捷指令继续往下做。
-        if let last = LoomStore.loadRecords().last, let url = LoomStore.exportURL(last) {
-            let file = try IntentFile(contentsOf: url)
+        if let last = LoomStore.loadRecords().last, let file = makeFile(last) {
             return .result(value: file, dialog: IntentDialog("\(out.message)"))
         }
 
         throw LoomIntentError.noResult(out.message)
+    }
+
+    private func makeFile(_ rec: ResultRecord) -> IntentFile? {
+        guard let url = LoomStore.exportURL(rec) else { return nil }
+        let isJpeg = rec.format.lowercased() == "jpg" || rec.format.lowercased() == "jpeg"
+        return IntentFile(fileURL: url, filename: LoomStore.exportName(rec), type: isJpeg ? .jpeg : .png)
     }
 }
 

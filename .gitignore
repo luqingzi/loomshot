@@ -6,3 +6,4 @@ Payload/
 build.log
 LoomShot.xcodeproj/
 xcuserdata/
+.ci/
