@@ -91,28 +91,51 @@ struct SettingsView: View {
 }
 
 struct AutomationGuideView: View {
+    @Environment(\.openURL) private var openURL
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("三种「省事」用法，从最省事开始")
+                Text("最省事的用法：点一次，装好「截屏时」自动化")
                     .font(.title3).fontWeight(.semibold)
 
-                group("① 一键入口（不用配置）") {
-                    step(1, "长按桌面空白处 → 左上角「编辑」→「添加小组件」→ 搜索 LoomShot → 选「一键长截图」→ 添加。")
-                    step(2, "之后连续截几张图，点一下桌面上的 LoomShot 小组件，App 会自动打开并立刻拼好长图。")
-                    step(3, "锁屏 / 控制中心：下拉右上角控制中心 → 长按空白 →「添加控制」→ 选「LoomShot 一键长截图」；也可以把它绑到操作按钮。")
+                group("① 一键添加（推荐）") {
+                    step(1, "点下面的「一键添加快捷指令」，系统弹出卡片后点「添加快捷指令」。")
+                    step(2, "打开「快捷指令」→ 底部「自动化」，会看到多出一条「截屏时」自动化：点进去打开开关，运行方式选「立即运行」，把「运行前询问」和「运行时通知」都关掉，点完成。")
+                    step(3, "以后连续截 2 张以上，什么都不用按：自动拼成长图 → 存相册 + 进剪贴板，灵动岛和锁屏都有进度。")
                 }
 
-                group("② 说一声就行（不用配置）") {
-                    step(1, "直接对 Siri 说：「嘿 Siri，用 LoomShot 获取长截图」。")
-                    step(2, "或在 Spotlight 搜索里输入「获取长截图」→ 点运行。")
+                Button {
+                    if let u = LoomShortcutLink.importURL {
+                        openURL(u)
+                    }
+                } label: {
+                    Label("一键添加快捷指令（自带截屏自动化）", systemImage: "bolt.badge.clock.fill")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.orange)
+
+                Text("说明：快捷指令里的自动化导入后默认是关着的，「快捷指令 → 自动化」里把它打开就好。如果点了没弹卡片，用下面「手动加一次」作为备选。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+
+                group("② 不用配置的一键入口") {
+                    step(1, "桌面小组件：长按桌面空白处 → 左上角「编辑」→「添加小组件」→ 搜 LoomShot → 选「一键长截图」。")
+                    step(2, "锁屏 / 控制中心：右上角下拉控制中心 → 长按空白 →「添加控制」→ 选「LoomShot 一键长截图」；也能绑到操作按钮。")
+                    step(3, "连续截几张图后，点一下它，App 会打开并立刻拼好长图。")
                 }
 
-                group("③ 全自动：截完图自己拼（配置一次）") {
-                    step(1, "点下面的「新建快捷指令」，在搜索框搜「获取长截图」，把它加进去并点「完成」。")
-                    step(2, "回到「快捷指令」→「自动化」→ 右上角 + → 选触发方式：有「截屏时」就用它；没有就用「打开照片」或「App 打开时」。")
-                    step(3, "选「立即运行」并关闭「运行前询问」，动作选刚做的「获取长截图」。")
-                    step(4, "之后正常连续截 2 张以上，长图会自动生成：存相册、进剪贴板，灵动岛和锁屏都有进度。")
+                group("③ 说一声就行") {
+                    step(1, "对 Siri 说：「嘿 Siri，用 LoomShot 获取长截图」。")
+                    step(2, "或 Spotlight 搜「获取长截图」→ 点运行。")
+                }
+
+                group("④ 手动加一次（备选）") {
+                    step(1, "点「新建快捷指令」→ 搜索「获取长截图」→ 加进去 → 完成。")
+                    step(2, "「快捷指令」→「自动化」→ 右上角 + → 选「截屏时」（没有就选「打开照片」/「App 打开时」）→ 立即运行 → 关掉「运行前询问」。")
+                    step(3, "动作选刚做的那条快捷指令。")
                 }
 
                 Divider()
@@ -128,8 +151,7 @@ struct AutomationGuideView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.orange)
+                .buttonStyle(.bordered)
 
                 Button {
                     open("shortcuts://")
@@ -140,7 +162,7 @@ struct AutomationGuideView: View {
                 }
                 .buttonStyle(.bordered)
 
-                Text("提示：如果自动化没有触发，检查「快捷指令」→「自动化」里那条自动化是否开启，以及 LoomShot 的相册权限是否为「完全访问」。")
+                Text("提示：如果自动化没有触发，检查「快捷指令」→「自动化」里那条自动化是否打开，以及 LoomShot 的相册权限是否为「完全访问」。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -152,7 +174,7 @@ struct AutomationGuideView: View {
 
     private func open(_ s: String) {
         if let url = URL(string: s) {
-            UIApplication.shared.open(url)
+            openURL(url)
         }
     }
 

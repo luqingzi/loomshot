@@ -15,3 +15,22 @@ struct OpenLoomShotIntent: AppIntent {
         return .result(dialog: IntentDialog("正在打开 LoomShot…"))
     }
 }
+
+/// 随 App 发布的「已签名 + 自带截屏时自动化」快捷指令。
+enum LoomShortcutLink {
+    /// 仓库里那份已签名的 .shortcut（AEA1，signing_mode=anyone，任何人都能导入）。
+    static let remoteURLString = "https://raw.githubusercontent.com/luqingzi/loomshot/main/shortcuts/LoomShot-Auto.shortcut"
+    static let shortcutName = "LoomShot 一键长截图"
+
+    /// 一键导入：shortcuts://import-shortcut?url=...&name=...
+    static var importURL: URL? {
+        var comp = URLComponents()
+        comp.scheme = "shortcuts"
+        comp.host = "import-shortcut"
+        comp.queryItems = [
+            URLQueryItem(name: "url", value: remoteURLString),
+            URLQueryItem(name: "name", value: shortcutName),
+        ]
+        return comp.url
+    }
+}

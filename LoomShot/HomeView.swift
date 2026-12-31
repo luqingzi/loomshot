@@ -14,6 +14,7 @@ struct HomeView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     heroCard
+                    oneTapAutoCard
                     statusCard
                     manualCard
                     if let d = model.draft {
@@ -135,6 +136,39 @@ struct HomeView: View {
         if model.pendingCount >= 2 { return "发现 \(model.pendingCount) 张新截图，点一下直接拼" }
         if model.pendingCount == 1 { return "只有 1 张新截图，再截一张就能拼" }
         return "先连续截 2 张以上，再回这里点一下"
+    }
+
+    private var oneTapAutoCard: some View {
+        Button {
+            if let u = LoomShortcutLink.importURL {
+                UIApplication.shared.open(u)
+            } else {
+                model.showToast("无法打开快捷指令导入链接。")
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "bolt.badge.clock.fill")
+                    .font(.title3)
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("一键装好「截屏时」自动化")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text("导入后到「快捷指令 → 自动化」打开开关即可")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("一键装好截屏时自动化")
     }
 
     private var manualCard: some View {
