@@ -72,9 +72,6 @@ enum StitchRunner {
                 Pref.cutoff = nextCutoff
                 Pref.lastStatus = res.message
                 StitchActivityManager.shared.finish(phase: "failed", message: "没有可拼接的截图", total: assets.count)
-                if Pref.manualNotify {
-                    NotificationService.notify(title: "没有找到可拼接的截图", body: res.message)
-                }
                 return Outcome(message: res.message)
             }
 
