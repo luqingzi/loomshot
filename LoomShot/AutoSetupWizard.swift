@@ -9,6 +9,7 @@ struct AutoSetupWizard: View {
 
     @State private var page = 0
     @State private var pendingAdvance = false
+    @StateObject private var importer = ShortcutImportModel()
 
     private let stepCount = 5
 
@@ -61,6 +62,25 @@ struct AutoSetupWizard: View {
                 }
             }
         }
+        .confirmationDialog("在线地址连不上", isPresented: $importer.fallbackPrompt, titleVisibility: .visible) {
+            Button("本地导入（存到「文件」）") { importer.useLocalFile() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("GitHub 的线路在国内可能打不开。改成本地导入：把快捷指令存到「文件」，在文件 App 里点它一下就会弹出「添加快捷指令」。")
+        }
+        .fileExporter(isPresented: $importer.exporterPresented, document: importer.exportDoc, contentType: shortcutUTType, defaultFilename: "LoomShot 一键长截图") { result in
+            importer.exportFinished(result)
+        }
+        .alert(importer.infoTitle ?? "", isPresented: infoBinding) {
+            Button("好") { importer.infoTitle = nil }
+        } message: {
+            Text(importer.infoMessage ?? "")
+        }
+    }
+
+    private var infoBinding: Binding<Bool> {
+        Binding(get: { importer.infoTitle != nil },
+                set: { if !$0 { importer.infoTitle = nil } })
     }
 
     // MARK: - 顶部
@@ -146,13 +166,19 @@ struct AutoSetupWizard: View {
         Button {
             handleAction()
         } label: {
-            Text(actionTitles[page])
-                .font(.headline)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
+            HStack(spacing: 8) {
+                if importer.busy {
+                    ProgressView().tint(.white)
+                }
+                Text(importer.busy ? "正在获取快捷指令…" : actionTitles[page])
+            }
+            .font(.headline)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
         }
         .buttonStyle(.borderedProminent)
         .tint(.orange)
+        .disabled(importer.busy)
         .padding(.horizontal, 20)
         .padding(.top, 10)
         .padding(.bottom, 10)
@@ -163,8 +189,10 @@ struct AutoSetupWizard: View {
     private func handleAction() {
         switch page {
         case 0:
-            pendingAdvance = true
-            if let u = LoomShortcutLink.importURL { openURL(u) }
+            importer.begin { u in
+                pendingAdvance = true
+                openURL(u)
+            }
         case 1:
             pendingAdvance = true
             if let u = URL(string: "shortcuts://") { openURL(u) }

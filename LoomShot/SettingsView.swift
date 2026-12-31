@@ -132,6 +132,7 @@ struct SettingsView: View {
 struct AutomationGuideView: View {
     @Environment(\.openURL) private var openURL
     @State private var showWizard = false
+    @StateObject private var importer = ShortcutImportModel()
 
     var body: some View {
         ScrollView {
@@ -156,18 +157,22 @@ struct AutomationGuideView: View {
                 }
 
                 Button {
-                    if let u = LoomShortcutLink.importURL {
+                    importer.begin { u in
                         openURL(u)
                     }
                 } label: {
-                    Label("一键添加快捷指令（自带截屏自动化）", systemImage: "square.and.arrow.down")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                    HStack(spacing: 8) {
+                        if importer.busy { ProgressView().tint(.white) }
+                        Label(importer.busy ? "正在获取快捷指令…" : "一键添加快捷指令（自带截屏自动化）", systemImage: "square.and.arrow.down")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.orange)
+                .disabled(importer.busy)
 
-                Text("说明：如果没弹导入卡片，先去「设置 → App → 快捷指令 → 进阶」把「允许删除时无须确认」打开，再点一次。")
+                Text("说明：自动挑能连上的线路（jsDelivr → GitHub 代理 → raw）；都连不上会让你改成本地导入。导入后去「设置 → App → 快捷指令 → 进阶」把「允许删除时无须确认」打开。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
 
@@ -195,6 +200,25 @@ struct AutomationGuideView: View {
         .fullScreenCover(isPresented: $showWizard) {
             AutoSetupWizard()
         }
+        .confirmationDialog("在线地址连不上", isPresented: $importer.fallbackPrompt, titleVisibility: .visible) {
+            Button("本地导入（存到「文件」）") { importer.useLocalFile() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("GitHub 的线路在国内可能打不开。改成本地导入：把快捷指令存到「文件」，在文件 App 里点它一下就会弹出「添加快捷指令」。")
+        }
+        .fileExporter(isPresented: $importer.exporterPresented, document: importer.exportDoc, contentType: shortcutUTType, defaultFilename: "LoomShot 一键长截图") { result in
+            importer.exportFinished(result)
+        }
+        .alert(importer.infoTitle ?? "", isPresented: infoBinding) {
+            Button("好") { importer.infoTitle = nil }
+        } message: {
+            Text(importer.infoMessage ?? "")
+        }
+    }
+
+    private var infoBinding: Binding<Bool> {
+        Binding(get: { importer.infoTitle != nil },
+                set: { if !$0 { importer.infoTitle = nil } })
     }
 
     @ViewBuilder

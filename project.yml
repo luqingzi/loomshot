@@ -9,8 +9,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: ""
-    MARKETING_VERSION: "1.3.0"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "1.3.1"
+    CURRENT_PROJECT_VERSION: "5"
 
 targets:
   LoomShot:
@@ -22,6 +22,10 @@ targets:
         excludes:
           - "Info.plist"
       - path: Shared
+      - path: shortcuts
+        buildPhase: resources
+        excludes:
+          - "make_shortcut.py"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.luqingzi.loomshot
