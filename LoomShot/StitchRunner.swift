@@ -19,7 +19,7 @@ enum StitchRunner {
 
     // MARK: - 自动路径（快捷指令 / 首页按钮）
 
-    static func runAuto() async -> Outcome {
+    static func runAuto(fromIntent: Bool = false) async -> Outcome {
         if isRunning { return Outcome(message: "正在拼接中，请稍候…") }
         isRunning = true
         defer { isRunning = false }
@@ -49,7 +49,7 @@ enum StitchRunner {
 
         let fmt = Pref.format
         let quality = Pref.quality
-        StitchActivityManager.shared.start(total: assets.count)
+        StitchActivityManager.shared.start(total: assets.count, message: "可继续截图，自动续拼")
 
         let providers: [ShotProvider] = assets.map { asset in
             ShotProvider(id: asset.localIdentifier, load: { PhotoService.loadCGImage(asset: asset) })
@@ -59,8 +59,7 @@ enum StitchRunner {
             let res = try await Task.detached(priority: .userInitiated) {
                 try StitchEngine.run(providers: providers, format: fmt, quality: quality, maxCount: 60) { done, total in
                     Task { @MainActor in
-                        let pct = Int(Double(done) / Double(max(total, 1)) * 100)
-                        StitchActivityManager.shared.update(processed: min(done, total), total: max(total, 1), message: "正在拼接 \(pct)%")
+                        StitchActivityManager.shared.update(processed: min(done, total), total: max(total, 1), message: "可继续截图，自动续拼")
                     }
                 }
             }.value
@@ -100,7 +99,13 @@ enum StitchRunner {
             LoomStore.clearDraft()
 
             if Pref.deleteOriginals && (savedToPhotos || copied) {
-                await PhotoService.delete(assets: assets)
+                if fromIntent {
+                    // 快捷指令触发：原截图放进「LoomShot 原图」相册，由快捷指令的「删除照片」动作删除
+                    StitchActivityManager.shared.setPhase("deleting", message: "删除中…")
+                    await PhotoService.addToPendingAlbum(assets)
+                } else {
+                    await PhotoService.delete(assets: assets)
+                }
             }
 
             StitchActivityManager.shared.finish(phase: "done", message: msg + " \(rec.width)×\(rec.height)", total: assets.count)

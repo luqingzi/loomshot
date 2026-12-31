@@ -1,27 +1,74 @@
 #!/usr/bin/env python3
-# 生成 LoomShot 一键长截图.shortcut（未签名），内含「截屏时」自动化触发器
+# 生成 LoomShot 一键长截图.shortcut（未签名）：
+#   截屏触发的自动化 → 获取长截图 → 找「LoomShot 原图」相册的照片 → 删除照片
+# 删除交给快捷指令的「删除照片」动作，配合系统「允许删除时无须确认」即可静默清理原截图。
 import plistlib, uuid, sys
 
-def upper_uuid():
+def U():
     return str(uuid.uuid4()).upper()
 
-NAME = "LoomShot 一键长截图"
+intent_uuid = U()
+find_uuid = U()
+delete_uuid = U()
+trigger_uuid = U()
+
+ALBUM = "LoomShot 原图"
 
 root = {
     "WFWorkflowIcon": {
-        "WFWorkflowIconGlyphNumber": 59422,   # 截图/长图类 glyph
+        "WFWorkflowIconGlyphNumber": 59422,
         "WFWorkflowIconStartColor": 4288588031,  # 橙色 FF9F0AFF
     },
     "WFWorkflowActions": [
         {
             "WFWorkflowActionIdentifier": "com.luqingzi.loomshot.GetLongScreenshotIntent",
             "WFWorkflowActionParameters": {
-                "UUID": upper_uuid(),
+                "UUID": intent_uuid,
                 "AppIntentDescriptor": {
-                    "BlessedAppIntent": False if False else None,
+                    "BundleIdentifier": "com.luqingzi.loomshot",
+                    "AppIntentIdentifier": "GetLongScreenshotIntent",
+                    "Name": "LoomShot",
+                    "TeamIdentifier": "0000000000",
                 },
             },
-        }
+        },
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.filter.photos",
+            "WFWorkflowActionParameters": {
+                "UUID": find_uuid,
+                "WFContentItemFilter": {
+                    "Value": {
+                        "WFActionParameterFilterPrefix": 1,
+                        "WFContentPredicateBoundedDate": False,
+                        "WFActionParameterFilterTemplates": [
+                            {
+                                "Operator": 4,
+                                "Property": "Album",
+                                "Removable": True,
+                                "Values": {"String": ALBUM, "Unit": 4},
+                            }
+                        ],
+                    },
+                    "WFSerializationType": "WFContentPredicateTableTemplate",
+                },
+                "WFContentItemSortProperty": "Date Taken",
+                "WFContentItemSortOrder": "Latest First",
+            },
+        },
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.deletephotos",
+            "WFWorkflowActionParameters": {
+                "UUID": delete_uuid,
+                "photos": {
+                    "Value": {
+                        "OutputName": "Photos",
+                        "OutputUUID": find_uuid,
+                        "Type": "ActionOutput",
+                    },
+                    "WFSerializationType": "WFTextTokenAttachment",
+                },
+            },
+        },
     ],
     "WFWorkflowClientVersion": "5114.0.8.3",
     "WFWorkflowMinimumClientVersion": 900,
@@ -35,19 +82,10 @@ root = {
     "WFWorkflowTriggers": [
         {
             "WFTriggerIdentifier": "WFScreenshotTrigger",
-            "WFTriggerSerializedParameters": {
-                "ScreenshotLocations": ["photos"],
-            },
-            "WFTriggerUUID": upper_uuid(),
+            "WFTriggerSerializedParameters": {"ScreenshotLocations": ["photos"]},
+            "WFTriggerUUID": trigger_uuid,
         }
     ],
-}
-# 清理 None
-root["WFWorkflowActions"][0]["WFWorkflowActionParameters"]["AppIntentDescriptor"] = {
-    "BundleIdentifier": "com.luqingzi.loomshot",
-    "AppIntentIdentifier": "GetLongScreenshotIntent",
-    "Name": "LoomShot",
-    "TeamIdentifier": "0000000000",
 }
 
 out = sys.argv[1] if len(sys.argv) > 1 else "LoomShot一键长截图.shortcut"

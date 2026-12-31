@@ -84,8 +84,9 @@ enum Pref {
         set { d.set(newValue, forKey: PrefKey.deleteAfterManual) }
     }
 
-    static var waitSeconds: Int {
-        get { d.object(forKey: PrefKey.waitSeconds) == nil ? 3 : d.integer(forKey: PrefKey.waitSeconds) }
+    /// 连拍等待时间（秒），0–5，支持半秒步进（0、0.5 … 5）。
+    static var waitSeconds: Double {
+        get { d.object(forKey: PrefKey.waitSeconds) == nil ? 0 : d.double(forKey: PrefKey.waitSeconds) }
         set { d.set(newValue, forKey: PrefKey.waitSeconds) }
     }
 

@@ -20,8 +20,28 @@ private func progressValue(_ state: LoomActivityAttributes.ContentState) -> Doub
 private func phaseIcon(_ phase: String) -> String {
     switch phase {
     case "done": return "checkmark.circle.fill"
+    case "deleting": return "trash.fill"
     case "failed": return "exclamationmark.triangle.fill"
-    default: return "square.stack.3d.up.fill"
+    default: return "plus.viewfinder"
+    }
+}
+
+/// 灵动岛 / 锁屏的主标题。
+private func activityTitle(_ state: LoomActivityAttributes.ContentState) -> String {
+    switch state.phase {
+    case "done": return "完成"
+    case "deleting": return "删除中…"
+    case "failed": return "未完成"
+    default: return "正在拼接"
+    }
+}
+
+/// 灵动岛 / 锁屏的副标题。
+private func activitySubtitle(_ state: LoomActivityAttributes.ContentState) -> String {
+    switch state.phase {
+    case "running": return "可继续截图，自动续拼"
+    case "deleting": return "正在清理原截图"
+    default: return state.message
     }
 }
 
@@ -33,10 +53,11 @@ struct LoomLockScreenView: View {
             Image(systemName: phaseIcon(state.phase))
                 .font(.title2)
                 .foregroundStyle(state.phase == "done" ? Color.green : (state.phase == "failed" ? Color.yellow : Color.orange))
-            VStack(alignment: .leading, spacing: 4) {
-                Text("LoomShot")
+            VStack(alignment: .leading, spacing: 3) {
+                Text(activityTitle(state))
                     .font(.headline)
-                Text(state.message)
+                    .foregroundStyle(state.phase == "running" ? Color.orange : Color.white)
+                Text(activitySubtitle(state))
                     .font(.caption)
                     .lineLimit(1)
                     .foregroundStyle(.secondary)
@@ -46,6 +67,14 @@ struct LoomLockScreenView: View {
                 }
             }
             Spacer(minLength: 0)
+            if state.phase == "running" {
+                HStack(spacing: 4) {
+                    Image(systemName: "text.below.photo")
+                    Text("\(state.total)")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.orange)
+            }
         }
         .padding(14)
     }
@@ -61,43 +90,60 @@ struct LoomLiveActivityWidget: Widget {
             let state = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "square.stack.3d.up.fill")
-                            .foregroundStyle(.orange)
-                        Text("LoomShot")
-                            .font(.caption.bold())
+                    Image(systemName: phaseIcon(state.phase))
+                        .font(.title3)
+                        .foregroundStyle(state.phase == "done" ? .green : .orange)
+                        .padding(.leading, 4)
+                }
+                DynamicIslandExpandedRegion(.center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(activityTitle(state))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(state.phase == "running" ? Color.orange : Color.white)
+                        Text(activitySubtitle(state))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text(state.phase == "running" ? "拼接中" : (state.phase == "done" ? "已完成" : "待处理"))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                DynamicIslandExpandedRegion(.center) {
-                    ProgressView(value: progressValue(state))
-                        .tint(.orange)
-                }
-                DynamicIslandExpandedRegion(.bottom) {
-                    Text(state.message)
-                        .font(.footnote)
-                        .lineLimit(1)
-                        .foregroundStyle(.secondary)
+                    if state.phase == "running" {
+                        HStack(spacing: 4) {
+                            Image(systemName: "text.below.photo")
+                            Text("\(state.total)")
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .padding(.trailing, 4)
+                    } else if state.phase == "done" {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(.white)
+                            .padding(.trailing, 4)
+                    } else {
+                        Image(systemName: phaseIcon(state.phase))
+                            .foregroundStyle(.orange)
+                            .padding(.trailing, 4)
+                    }
                 }
             } compactLeading: {
-                Image(systemName: "square.stack.3d.up.fill")
-                    .foregroundStyle(.orange)
+                Image(systemName: phaseIcon(state.phase))
+                    .foregroundStyle(state.phase == "done" ? .green : .orange)
             } compactTrailing: {
                 if state.phase == "running" {
-                    ProgressView()
-                        .scaleEffect(0.65)
-                        .frame(width: 22, height: 22)
+                    Text("\(state.total)")
+                        .font(.caption.bold())
+                        .foregroundStyle(.orange)
+                } else if state.phase == "done" {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
                 } else {
                     Image(systemName: phaseIcon(state.phase))
-                        .foregroundStyle(state.phase == "done" ? .green : .yellow)
+                        .foregroundStyle(.yellow)
                 }
             } minimal: {
-                Image(systemName: "square.stack.3d.up.fill")
-                    .foregroundStyle(.orange)
+                Image(systemName: phaseIcon(state.phase))
+                    .foregroundStyle(state.phase == "done" ? .green : .orange)
             }
             .widgetURL(URL(string: "loomshot://current"))
             .keylineTint(.orange)

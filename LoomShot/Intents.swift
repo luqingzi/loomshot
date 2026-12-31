@@ -27,7 +27,7 @@ struct GetLongScreenshotIntent: AppIntent {
             try? await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000_000)
         }
 
-        let out = await StitchRunner.runAuto()
+        let out = await StitchRunner.runAuto(fromIntent: true)
 
         if let rec = out.record, let file = makeFile(rec) {
             return .result(value: file, dialog: IntentDialog("\(out.message)"))
