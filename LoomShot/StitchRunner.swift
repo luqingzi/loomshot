@@ -98,14 +98,10 @@ enum StitchRunner {
             Pref.cutoff = (assets.last?.creationDate ?? Date()).addingTimeInterval(0.001)
             LoomStore.clearDraft()
 
-            if Pref.deleteOriginals && (savedToPhotos || copied) {
-                if fromIntent {
-                    // 快捷指令触发：原截图放进「LoomShot 原图」相册，由快捷指令的「删除照片」动作删除
-                    StitchActivityManager.shared.setPhase("deleting", message: "删除中…")
-                    await PhotoService.addToPendingAlbum(assets)
-                } else {
-                    await PhotoService.delete(assets: assets)
-                }
+            if Pref.deleteOriginals && (savedToPhotos || copied) && !fromIntent {
+                // v1.3.3：绝不由快捷指令「删除照片」（相册筛选条件不可靠，曾误删整个相册）。
+                // 只在 App 内运行且用户明确开启「自动拼接后删除原图」时，由 App 删除这一批参与拼接的截图（系统会弹确认）。
+                await PhotoService.delete(assets: assets)
             }
 
             StitchActivityManager.shared.finish(phase: "done", message: msg + " \(rec.width)×\(rec.height)", total: assets.count)
