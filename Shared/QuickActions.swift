@@ -23,14 +23,15 @@ enum LoomShortcutLink {
     static let shortcutName = "LoomShot 一键长截图"
 
     /// 一键导入：shortcuts://import-shortcut?url=...&name=...
+    /// 手动按 RFC 3986 未保留字符做百分号编码，避免 URLComponents 在 query 里漏编码 & = 之类。
     static var importURL: URL? {
-        var comp = URLComponents()
-        comp.scheme = "shortcuts"
-        comp.host = "import-shortcut"
-        comp.queryItems = [
-            URLQueryItem(name: "url", value: remoteURLString),
-            URLQueryItem(name: "name", value: shortcutName),
-        ]
-        return comp.url
+        let u = enc(remoteURLString)
+        let n = enc(shortcutName)
+        return URL(string: "shortcuts://import-shortcut?url=\(u)&name=\(n)")
+    }
+
+    private static func enc(_ s: String) -> String {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 }
