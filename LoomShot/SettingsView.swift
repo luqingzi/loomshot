@@ -13,6 +13,7 @@ struct SettingsView: View {
     @AppStorage(PrefKey.deleteAfterManual) private var deleteAfterManual: Bool = false
     @AppStorage(PrefKey.waitSeconds) private var waitSeconds: Int = 3
     @AppStorage(PrefKey.manualNotify) private var manualNotify: Bool = true
+    @AppStorage(PrefKey.autoStitchOnOpen) private var autoStitchOnOpen: Bool = true
 
     var body: some View {
         NavigationStack {
@@ -62,12 +63,13 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.menu)
 
+                    Toggle("打开 App 时自动拼接新截图", isOn: $autoStitchOnOpen)
                     Toggle("需要手动拼接时通知", isOn: $manualNotify)
 
                     NavigationLink {
                         AutomationGuideView()
                     } label: {
-                        Text("配置截图自动化")
+                        Text("一键入口与自动化")
                             .foregroundStyle(.blue)
                     }
                 } header: {
@@ -91,34 +93,52 @@ struct SettingsView: View {
 struct AutomationGuideView: View {
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("让截图自动变成一张长图")
+            VStack(alignment: .leading, spacing: 16) {
+                Text("三种「省事」用法，从最省事开始")
                     .font(.title3).fontWeight(.semibold)
 
-                step(1, "打开「快捷指令」App，点右上角 + 新建一条快捷指令。")
-                step(2, "点「添加操作」，搜索并添加「获取长截图」（图标是叠起来的方块，来自 LoomShot）。")
-                step(3, "改个好记的名字（比如「拼长图」），点「完成」。")
-                step(4, "切到「自动化」标签，点右上角 + 新建自动化。")
-                step(5, "选触发方式：有「截屏时」就用它；没有的话，用「打开照片」或「App 打开时」都可以。")
-                step(6, "选择「立即运行」并关闭「运行前询问」，动作里选刚才的「拼长图」。")
+                group("① 一键入口（不用配置）") {
+                    step(1, "长按桌面空白处 → 左上角「编辑」→「添加小组件」→ 搜索 LoomShot → 选「一键长截图」→ 添加。")
+                    step(2, "之后连续截几张图，点一下桌面上的 LoomShot 小组件，App 会自动打开并立刻拼好长图。")
+                    step(3, "锁屏 / 控制中心：下拉右上角控制中心 → 长按空白 →「添加控制」→ 选「LoomShot 一键长截图」；也可以把它绑到操作按钮。")
+                }
+
+                group("② 说一声就行（不用配置）") {
+                    step(1, "直接对 Siri 说：「嘿 Siri，用 LoomShot 获取长截图」。")
+                    step(2, "或在 Spotlight 搜索里输入「获取长截图」→ 点运行。")
+                }
+
+                group("③ 全自动：截完图自己拼（配置一次）") {
+                    step(1, "点下面的「新建快捷指令」，在搜索框搜「获取长截图」，把它加进去并点「完成」。")
+                    step(2, "回到「快捷指令」→「自动化」→ 右上角 + → 选触发方式：有「截屏时」就用它；没有就用「打开照片」或「App 打开时」。")
+                    step(3, "选「立即运行」并关闭「运行前询问」，动作选刚做的「获取长截图」。")
+                    step(4, "之后正常连续截 2 张以上，长图会自动生成：存相册、进剪贴板，灵动岛和锁屏都有进度。")
+                }
 
                 Divider()
 
-                Text("之后正常连续截 2 张以上截图，LoomShot 会自动把它们拼成一张长图，存进相册、复制到剪贴板，并且可以在灵动岛和锁屏看到进度。")
+                Text("另外，只要打开 LoomShot（或从任何一键入口打开），发现 2 张以上新截图就会自动开始拼接，不用再按任何按钮。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
 
                 Button {
-                    if let url = URL(string: "shortcuts://"), UIApplication.shared.canOpenURL(url) {
-                        UIApplication.shared.open(url)
-                    }
+                    open("shortcuts://create-shortcut")
                 } label: {
-                    Label("打开快捷指令", systemImage: "arrow.up.forward.app")
+                    Label("新建快捷指令", systemImage: "plus.circle.fill")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.orange)
+
+                Button {
+                    open("shortcuts://")
+                } label: {
+                    Label("打开快捷指令", systemImage: "arrow.up.forward.app")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.bordered)
 
                 Text("提示：如果自动化没有触发，检查「快捷指令」→「自动化」里那条自动化是否开启，以及 LoomShot 的相册权限是否为「完全访问」。")
                     .font(.footnote)
@@ -126,8 +146,26 @@ struct AutomationGuideView: View {
             }
             .padding(16)
         }
-        .navigationTitle("配置截图自动化")
+        .navigationTitle("一键入口与自动化")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func open(_ s: String) {
+        if let url = URL(string: s) {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.subheadline).fontWeight(.semibold)
+                .foregroundStyle(.orange)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func step(_ n: Int, _ text: String) -> some View {

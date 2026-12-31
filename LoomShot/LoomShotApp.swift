@@ -26,6 +26,8 @@ final class LoomModel: ObservableObject {
     @Published var showSettings = false
     @Published var status: String = Pref.lastStatus
     @Published var progressText: String? = nil
+    @Published var pendingCount: Int = 0
+    @Published var photoReady: Bool = false
 
     private var toastTask: Task<Void, Never>?
 
@@ -37,6 +39,33 @@ final class LoomModel: ObservableObject {
         records = LoomStore.loadRecords().sorted { $0.createdAt > $1.createdAt }
         draft = LoomStore.loadDraft()
         status = Pref.lastStatus
+        refreshPending()
+    }
+
+    /// 统计“上次处理之后新拍的截图”张数，用于首页一键按钮的提示文字。
+    func refreshPending() {
+        let st = PhotoService.authorizationStatus()
+        let ok = (st == .authorized || st == .limited)
+        photoReady = ok
+        pendingCount = ok ? PhotoService.screenshots(since: Pref.cutoff).count : 0
+    }
+
+    /// App 进入前台：有 2 张以上新截图（或来自一键入口）就直接开始拼接。
+    func appBecameActive() {
+        refreshPending()
+        let force = Pref.consumeForceRun()
+        guard !busy else { return }
+        if force || (Pref.autoStitchOnOpen && pendingCount >= 2) {
+            runAuto()
+        }
+    }
+
+    /// 桌面小组件 / 锁屏 / 控制中心 / 操作按钮 打开 App：直接跑一次。
+    func runFromEntry() {
+        Pref.forceRunOnce = false
+        guard !busy else { return }
+        refreshPending()
+        runAuto()
     }
 
     func showToast(_ s: String) {
@@ -135,9 +164,12 @@ struct LoomShotApp: App {
             HomeView()
                 .environmentObject(model)
                 .onOpenURL { url in
-                    if url.scheme == "loomshot" {
-                        Task { @MainActor in
-                            if model.draft != nil { await model.openDraft() }
+                    guard url.scheme == "loomshot" else { return }
+                    Task { @MainActor in
+                        if url.host == "run" {
+                            model.runFromEntry()
+                        } else if model.draft != nil {
+                            await model.openDraft()
                         }
                     }
                 }

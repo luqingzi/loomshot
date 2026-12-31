@@ -44,8 +44,10 @@ enum PrefKey {
     static let deleteAfterManual = "pref.deleteAfterManual"
     static let waitSeconds = "pref.waitSeconds"
     static let manualNotify = "pref.manualNotify"
+    static let autoStitchOnOpen = "pref.autoStitchOnOpen"
     static let lastCutoff = "state.lastCutoff"
     static let lastStatus = "state.lastStatus"
+    static let forceRunOnce = "state.forceRunOnce"
 }
 
 /// 在 App 与 App Intent 之间共享的偏好设置读取器。
@@ -90,6 +92,24 @@ enum Pref {
     static var manualNotify: Bool {
         get { d.object(forKey: PrefKey.manualNotify) == nil ? true : d.bool(forKey: PrefKey.manualNotify) }
         set { d.set(newValue, forKey: PrefKey.manualNotify) }
+    }
+
+    /// 打开 App（或从桌面/锁屏/控制中心一键入口进来）时，自动把新截图拼成长图。
+    static var autoStitchOnOpen: Bool {
+        get { d.object(forKey: PrefKey.autoStitchOnOpen) == nil ? true : d.bool(forKey: PrefKey.autoStitchOnOpen) }
+        set { d.set(newValue, forKey: PrefKey.autoStitchOnOpen) }
+    }
+
+    /// 由「一键长截图」入口留下的标记：进入前台后立刻拼接一次。
+    static var forceRunOnce: Bool {
+        get { d.bool(forKey: PrefKey.forceRunOnce) }
+        set { d.set(newValue, forKey: PrefKey.forceRunOnce) }
+    }
+
+    static func consumeForceRun() -> Bool {
+        let v = forceRunOnce
+        if v { forceRunOnce = false }
+        return v
     }
 
     /// 截至上次成功处理为止、最新的那条截图的创建时间；早于它的截图不会再次被处理。

@@ -6,14 +6,16 @@ import CoreGraphics
 
 struct HomeView: View {
     @EnvironmentObject var model: LoomModel
+    @Environment(\.scenePhase) private var scenePhase
     @State private var pickerItems: [PhotosPickerItem] = []
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    heroCard
                     statusCard
-                    actionCard
+                    manualCard
                     if let d = model.draft {
                         draftCard(d)
                     }
@@ -83,6 +85,65 @@ struct HomeView: View {
             Task { await loadPicked(picked) }
         }
         .onAppear { model.reload() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { model.appBecameActive() }
+        }
+    }
+
+    // MARK: - 一键生成
+
+    private var heroCard: some View {
+        Button {
+            model.runAuto()
+        } label: {
+            VStack(spacing: 6) {
+                if model.busy {
+                    ProgressView()
+                        .tint(.white)
+                        .scaleEffect(1.15)
+                } else {
+                    Image(systemName: "square.stack.3d.up.fill")
+                        .font(.system(size: 30, weight: .semibold))
+                }
+                Text(model.busy ? "正在拼长图…" : "一键生成长截图")
+                    .font(.title3.weight(.bold))
+                Text(heroHint)
+                    .font(.footnote)
+                    .opacity(0.92)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
+            .padding(.horizontal, 16)
+            .foregroundStyle(.white)
+            .background(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(
+                        LinearGradient(colors: [Color.orange, Color(red: 0.93, green: 0.40, blue: 0.12)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(model.busy)
+        .accessibilityLabel("一键生成长截图")
+    }
+
+    private var heroHint: String {
+        if model.busy { return model.progressText ?? "请稍候" }
+        if !model.photoReady { return "首次使用会请求相册权限" }
+        if model.pendingCount >= 2 { return "发现 \(model.pendingCount) 张新截图，点一下直接拼" }
+        if model.pendingCount == 1 { return "只有 1 张新截图，再截一张就能拼" }
+        return "先连续截 2 张以上，再回这里点一下"
+    }
+
+    private var manualCard: some View {
+        PhotosPicker(selection: $pickerItems, maxSelectionCount: 40, matching: .images, photoLibrary: .shared()) {
+            Label("选择截图并手动拼接", systemImage: "photo.on.rectangle.angled")
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+        }
+        .buttonStyle(.bordered)
     }
 
     // MARK: - 卡片
@@ -107,28 +168,6 @@ struct HomeView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-    }
-
-    private var actionCard: some View {
-        VStack(spacing: 12) {
-            Button {
-                model.runAuto()
-            } label: {
-                Label("拼接新截图", systemImage: "square.stack.3d.up")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.orange)
-            .disabled(model.busy)
-
-            PhotosPicker(selection: $pickerItems, maxSelectionCount: 40, matching: .images, photoLibrary: .shared()) {
-                Label("选择截图并手动拼接", systemImage: "photo.on.rectangle.angled")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-            }
-            .buttonStyle(.bordered)
-        }
     }
 
     private func draftCard(_ d: DraftRecord) -> some View {

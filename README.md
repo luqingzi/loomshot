@@ -21,6 +21,13 @@
 | 历史 / 草稿管理 | ✓ 结果列表、详情、重新微调、分享、删除 |
 | 从相册选图手动拼接 | ✓ 多选最多 40 张，自动分析后进入编辑器 |
 
+## 一键用法（最省事）
+
+- **桌面 / 锁屏小组件**：长按桌面 → 添加小组件 → 搜 LoomShot → 「一键长截图」。点一下 → 打开 App → 立刻拼好新截图。锁屏与控制中心同样可选「LoomShot 一键长截图」控件（可绑操作按钮）。
+- **打开即拼**：连续截 2 张以上后打开 LoomShot，自动检测到新截图就直接开始拼接（设置里可关）。
+- **Siri / Spotlight**：说「嘿 Siri，用 LoomShot 获取长截图」，或 Spotlight 搜「获取长截图」点运行，无需配置。
+- **全自动**：快捷指令 → 自动化 → 触发「截屏时」（或「打开照片」「App 打开时」）→ 动作「获取长截图」，之后截完自动出长图。
+
 ## 安装
 
 1. 下载 Actions 产出的 `LoomShot-unsigned.ipa`。
@@ -40,5 +47,6 @@
 - `LoomShot/Intent/` — App Intents（`Intents.swift`）
 - `LoomShot/EditorView.swift` — 手动拼接编辑器
 - `LoomShot/HomeView.swift` / `SettingsView.swift` — 主页、历史、设置
-- `Shared/LoomActivityAttributes.swift` + `LoomShotWidget/` — 灵动岛 / 锁屏实时活动
+- `Shared/LoomActivityAttributes.swift` + `LoomShotWidget/` — 灵动岛 / 锁屏实时活动、一键长截图小组件（桌面/锁屏）、控制中心控件
+- `Shared/QuickActions.swift` — 「一键长截图」App Intent（小组件/控制中心/操作按钮共用）
 - `.github/workflows/build.yml` — GitHub Actions 无签名构建，产出 `LoomShot-unsigned.ipa`

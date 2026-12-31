@@ -6,6 +6,8 @@ import WidgetKit
 struct LoomShotWidgetBundle: WidgetBundle {
     var body: some Widget {
         LoomLiveActivityWidget()
+        LoomQuickWidget()
+        LoomControlWidget()
     }
 }
 
@@ -100,5 +102,82 @@ struct LoomLiveActivityWidget: Widget {
             .widgetURL(URL(string: "loomshot://current"))
             .keylineTint(.orange)
         }
+    }
+}
+
+
+// MARK: - 一键长截图（桌面 / 锁屏小组件）
+
+struct LoomQuickEntry: TimelineEntry {
+    let date: Date
+}
+
+struct LoomQuickProvider: TimelineProvider {
+    func placeholder(in context: Context) -> LoomQuickEntry { LoomQuickEntry(date: Date()) }
+    func getSnapshot(in context: Context, completion: @escaping (LoomQuickEntry) -> Void) {
+        completion(LoomQuickEntry(date: Date()))
+    }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<LoomQuickEntry>) -> Void) {
+        completion(Timeline(entries: [LoomQuickEntry(date: Date())], policy: .never))
+    }
+}
+
+struct LoomQuickWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: LoomQuickEntry
+    private let actionURL = URL(string: "loomshot://run")!
+
+    var body: some View {
+        Group {
+            switch family {
+            case .accessoryInline:
+                Label("一键长截图", systemImage: "square.stack.3d.up.fill")
+            case .accessoryCircular:
+                ZStack {
+                    AccessoryWidgetBackground()
+                    VStack(spacing: 1) {
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                        Text("长图").font(.system(size: 9, weight: .semibold))
+                    }
+                }
+            case .accessoryRectangular:
+                HStack(spacing: 8) {
+                    Image(systemName: "square.stack.3d.up.fill")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("一键长截图").font(.headline)
+                        Text("点一下，打开即拼接").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+            default:
+                VStack(alignment: .leading, spacing: 6) {
+                    Image(systemName: "square.stack.3d.up.fill")
+                        .font(.title2)
+                        .foregroundStyle(.orange)
+                    Spacer(minLength: 0)
+                    Text("一键长截图")
+                        .font(.headline)
+                    Text("点一下，打开即拼接")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            }
+        }
+        .widgetURL(actionURL)
+    }
+}
+
+struct LoomQuickWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "LoomShotQuick", provider: LoomQuickProvider()) { entry in
+            LoomQuickWidgetView(entry: entry)
+                .containerBackground(.fill.tertiary, for: .widget)
+        }
+        .configurationDisplayName("一键长截图")
+        .description("在桌面点一下，打开 LoomShot 并立刻把新截图拼成长图。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
