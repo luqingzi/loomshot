@@ -22,7 +22,7 @@ struct AutoSetupWizard: View {
     ]
 
     private let descriptions = [
-        "点下面的「下载快捷指令」，系统弹出导入卡片后点「添加快捷指令」。这条快捷指令自带「截屏时」自动化。",
+        "点下面的「下载快捷指令」，已签名的快捷指令会存进「文件」App（我的 iPhone → LoomShot）。打开「文件」点一下它，再点「添加快捷指令」。",
         "打开「快捷指令」，找到刚添加的「LoomShot 一键长截图」。",
         "把「已启用」打开。之后每次截屏它都会自己运行，不需要打开 LoomShot。",
         "去 设置 → App → 快捷指令 → 进阶，打开「允许删除时无须确认」，拼接成功后原截图会自动清理。",
@@ -62,17 +62,14 @@ struct AutoSetupWizard: View {
                 }
             }
         }
-        .confirmationDialog("在线地址连不上", isPresented: $importer.fallbackPrompt, titleVisibility: .visible) {
-            Button("本地导入（存到「文件」）") { importer.useLocalFile() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("GitHub 的线路在国内可能打不开。改成本地导入：把快捷指令存到「文件」，在文件 App 里点它一下就会弹出「添加快捷指令」。")
-        }
-        .fileExporter(isPresented: $importer.exporterPresented, document: importer.exportDoc, contentType: shortcutUTType, defaultFilename: "LoomShot 一键长截图") { result in
-            importer.exportFinished(result)
-        }
         .alert(importer.infoTitle ?? "", isPresented: infoBinding) {
-            Button("好") { importer.infoTitle = nil }
+            if importer.offerFilesApp {
+                Button("打开「文件」App") {
+                    importer.infoTitle = nil
+                    importer.openFilesApp()
+                }
+            }
+            Button("好", role: .cancel) { importer.infoTitle = nil }
         } message: {
             Text(importer.infoMessage ?? "")
         }
@@ -189,10 +186,8 @@ struct AutoSetupWizard: View {
     private func handleAction() {
         switch page {
         case 0:
-            importer.begin { u in
-                pendingAdvance = true
-                openURL(u)
-            }
+            pendingAdvance = true
+            importer.begin()
         case 1:
             pendingAdvance = true
             if let u = URL(string: "shortcuts://") { openURL(u) }
@@ -230,6 +225,9 @@ private struct ImportDemoView: View {
                 }
                 Spacer(minLength: 0)
             }
+            Text("「文件」App → 我的 iPhone → LoomShot")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
             Text("添加快捷指令")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white)
