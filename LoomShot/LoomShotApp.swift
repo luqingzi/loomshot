@@ -32,6 +32,13 @@ final class LoomModel: ObservableObject {
     private var toastTask: Task<Void, Never>?
 
     init() {
+        // v1.3.3 安全修复：旧版快捷指令的相册筛选条件失效曾误删整个相册，
+        // 升级后强制关闭所有「删除原图」开关，需用户手动重新打开。
+        if !UserDefaults.standard.bool(forKey: "migration.v133.disableDelete") {
+            UserDefaults.standard.set(false, forKey: PrefKey.deleteOriginals)
+            UserDefaults.standard.set(false, forKey: PrefKey.deleteAfterManual)
+            UserDefaults.standard.set(true, forKey: "migration.v133.disableDelete")
+        }
         reload()
     }
 
