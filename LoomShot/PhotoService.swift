@@ -111,44 +111,6 @@ enum PhotoService {
         assets(ids: ids).compactMap { $0.creationDate }
     }
 
-    // MARK: - 「LoomShot 原图」相册（交给快捷指令的「删除照片」动作清理原截图）
-
-    static let pendingAlbumTitle = "LoomShot 原图"
-
-    /// 取（必要时创建）存放待删除原截图的相册。
-    static func pendingAlbum() async -> PHAssetCollection? {
-        let fetch = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
-        var found: PHAssetCollection?
-        fetch.enumerateObjects { c, _, _ in
-            if c.localizedTitle == pendingAlbumTitle { found = c }
-        }
-        if let f = found { return f }
-
-        var placeholderID: String?
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            PHPhotoLibrary.shared().performChanges({
-                let req = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: pendingAlbumTitle)
-                placeholderID = req.placeholderForCreatedAssetCollection.localIdentifier
-            }, completionHandler: { _, _ in cont.resume() })
-        }
-        if let pid = placeholderID {
-            return PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [pid], options: nil).firstObject
-        }
-        return nil
-    }
-
-    /// 把原截图放进「LoomShot 原图」相册，由快捷指令的「删除照片」动作删除（配合系统「允许删除时无须确认」即可静默删除）。
-    static func addToPendingAlbum(_ assets: [PHAsset]) async {
-        guard !assets.isEmpty, let album = await pendingAlbum() else { return }
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            PHPhotoLibrary.shared().performChanges({
-                if let req = PHAssetCollectionChangeRequest(for: album) {
-                    req.addAssets(assets as NSArray)
-                }
-            }, completionHandler: { _, _ in cont.resume() })
-        }
-    }
-
     @discardableResult
     static func delete(ids: [String]) async -> Bool {
         guard !ids.isEmpty else { return true }
