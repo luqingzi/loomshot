@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 「配置截图自动化」5 步向导（对齐原版 LoomShot 的引导流程）。
+/// 「配置截图自动化」4 步向导（对齐原版 LoomShot 的引导流程）。
 struct AutoSetupWizard: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -11,13 +11,12 @@ struct AutoSetupWizard: View {
     @State private var pendingAdvance = false
     @StateObject private var importer = ShortcutImportModel()
 
-    private let stepCount = 5
+    private let stepCount = 4
 
     private let titles = [
         "下载快捷指令",
         "打开快捷指令",
         "开启截屏自动化",
-        "允许删除时无须确认",
         "完成",
     ]
 
@@ -25,15 +24,13 @@ struct AutoSetupWizard: View {
         "点下面的「下载快捷指令」，已签名的快捷指令会存进「文件」App（我的 iPhone → LoomShot）。打开「文件」点一下它，再点「添加快捷指令」。",
         "打开「快捷指令」，找到刚添加的「LoomShot 一键长截图」。",
         "把「已启用」打开。之后每次截屏它都会自己运行，不需要打开 LoomShot。",
-        "去 设置 → App → 快捷指令 → 进阶，打开「允许删除时无须确认」，拼接成功后原截图会自动清理。",
-        "配置完成！现在连按截屏，长图会自动出现在相册并复制到剪贴板。",
+        "配置完成！现在连按截屏，长图会自动出现在相册并复制到剪贴板。删除原图由 LoomShot 在设置里单独控制，默认关闭。",
     ]
 
     private let actionTitles = [
         "下载快捷指令",
         "打开快捷指令",
         "下一步",
-        "打开系统设置",
         "完成",
     ]
 
@@ -45,8 +42,7 @@ struct AutoSetupWizard: View {
                 pageCard(0) { ImportDemoView() }.tag(0)
                 pageCard(1) { ShortcutListDemoView() }.tag(1)
                 pageCard(2) { EnabledToggleDemoView() }.tag(2)
-                pageCard(3) { DeleteToggleDemoView() }.tag(3)
-                pageCard(4) { DoneDemoView() }.tag(4)
+                pageCard(3) { DoneDemoView() }.tag(3)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .animation(.easeInOut(duration: 0.2), value: page)
@@ -84,7 +80,7 @@ struct AutoSetupWizard: View {
 
     private var header: some View {
         ZStack {
-            Text(page < 3 ? "配置截图自动化" : "检查快捷指令删除设置")
+            Text("配置截图自动化")
                 .font(.headline)
             HStack {
                 Spacer()
@@ -193,9 +189,6 @@ struct AutoSetupWizard: View {
             if let u = URL(string: "shortcuts://") { openURL(u) }
         case 2:
             withAnimation { page = 3 }
-        case 3:
-            pendingAdvance = true
-            if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) }
         default:
             dismiss()
         }
@@ -293,30 +286,6 @@ private struct EnabledToggleDemoView: View {
                 MockToggle(on: true)
             }
         }
-    }
-}
-
-private struct DeleteToggleDemoView: View {
-    var body: some View {
-        VStack(spacing: 0) {
-            row("允许执行工序指令", on: false)
-            Divider()
-            row("允许删除时无须确认", on: true)
-            Divider()
-            row("允许删除大量资料", on: false)
-        }
-    }
-
-    private func row(_ title: String, on: Bool) -> some View {
-        HStack {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Spacer(minLength: 6)
-            MockToggle(on: on)
-        }
-        .padding(.vertical, 10)
     }
 }
 
