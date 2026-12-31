@@ -272,7 +272,7 @@ enum StitchEngine {
         guard !candidates.isEmpty else { return nil }
 
         candidates.sort { $0.run > $1.run }
-        for c in candidates.prefix(12) {
+        for c in candidates.prefix(64) {
             // 细节检查：对齐段不能是空白（纯色）区域
             guard let stats = runStats(sig: next, start: c.start, end: c.end),
                   stats.distinct >= minimumDistinctRows,
@@ -403,12 +403,32 @@ enum StitchEngine {
         if clampedEnd > start {
             for k in start..<clampedEnd {
                 guard let a = aligns[k] else { continue }
+                // 只有「匹配段在重叠窗口内自然结束」的对才可信。若匹配段贴着重叠窗口末尾，
+                // 说明重叠区本身就到头了：contentTop 只是重叠开始处，不是顶栏边界。
+                let overlap = height - a.offset
+                guard a.contentBottom < overlap else { continue }
                 motionTop = min(motionTop, a.contentTop)
-                motionBottom = min(motionBottom, max(0, height - a.offset - a.contentBottom))
+                motionBottom = min(motionBottom, max(0, overlap - a.contentBottom))
             }
         }
-        let top = motionTop == Int.max ? frozen.top : min(frozen.top, motionTop)
-        let bottom = motionBottom == Int.max ? frozen.bottom : min(frozen.bottom, motionBottom)
+        // 原地冻结失败（返回 0）时不能用 min 压掉运动估计——动态顶栏（毛玻璃 / 轮播搜索词）
+        // 会让相似度永远达不到阈值。0 当作「没有数据」处理。
+        let top: Int
+        if motionTop == Int.max {
+            top = frozen.top
+        } else if frozen.top > 0 {
+            top = min(frozen.top, motionTop)
+        } else {
+            top = motionTop
+        }
+        let bottom: Int
+        if motionBottom == Int.max {
+            bottom = frozen.bottom
+        } else if frozen.bottom > 0 {
+            bottom = min(frozen.bottom, motionBottom)
+        } else {
+            bottom = motionBottom
+        }
         return (max(0, top), max(0, bottom))
     }
 
@@ -525,35 +545,18 @@ enum StitchEngine {
             }
         }
 
-        guard var g = group else {
+        guard let g = group else {
             let msg = "这批截图没有可拼接的重叠内容，已跳过。"
             return StitchRunResult(record: nil, plan: nil, count: 0,
                                    consumed: chosen.count, leftover: 0, message: msg)
         }
 
-        // 冻结区 + 位移合法性（位移超过内容区 = 没有重叠，把组截断到那里）
-        var top = 0
-        var bottom = 0
-        var C = 0
-        var pass = 0
-        while true {
-            pass += 1
-            let bands = stickyBands(sigs: sigs, aligns: aligns, start: g.start, end: g.end)
-            top = bands.top
-            bottom = bands.bottom
-            C = height - top - bottom
-            guard C > 20 else { throw LoomError.noContent }
-            var cut = g.end
-            for k in g.start..<g.end {
-                if let a = aligns[k], a.offset > C { cut = k; break }
-            }
-            if cut < g.end {
-                g.end = cut
-                if g.end <= g.start { break }
-                if pass < 4 { continue }
-            }
-            break
-        }
+        // 冻结区（顶栏 / 底栏）。位移即使大于内容区高度也不截断组：合成时按 C 截到内容区，
+        // 少掉的几十行正好被两张图的固定栏遮住（实测 1320×2868 截图：位移 2114、C 2067）。
+        let bands = stickyBands(sigs: sigs, aligns: aligns, start: g.start, end: g.end)
+        let top = bands.top
+        let bottom = bands.bottom
+        let C = height - top - bottom
         guard g.end > g.start, C > 20 else {
             let msg = "这批截图没有可拼接的重叠内容，已跳过。"
             return StitchRunResult(record: nil, plan: nil, count: 0,
