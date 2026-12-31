@@ -64,14 +64,20 @@ enum StitchEngine {
 
     // MARK: - 参数
 
-    static let signatureBuckets = 12
-    static let signatureTolerance = 3
+    static let signatureBuckets = 16
     /// 比这更小的位移只可能是重复截图，不当成滚动。
     static let minimumOffset = 40
     /// 有效对齐段至少要有这么长（比例 + 下限）。
-    static let minimumRunFraction = 0.055
+    static let minimumRunFraction = 0.02
+    /// 行匹配：每个桶的平均灰度差上限（比逐桶硬阈值宽容，抗 JPEG 噪声）。
+    static let rowMeanTolerance = 4.0
+    /// 允许连续不匹配的行数（跨过文字笔画的间隙）。
+    static let maxGapRows = 2
+    /// 对齐段里量化行签名的种类下限 / 平均对比度下限（排除空白 / 纯色区）。
+    static let minimumDistinctRows = 12
+    static let minimumContrast = 10.0
     /// 对齐段的平均灰度桶差异上限。
-    static let maximumMeanDiff = 2.0
+    static let maximumMeanDiff = 3.0
     /// 小位移下匹配行占比超过这个比例就当成「重复截图」。
     static let duplicateRunFraction = 0.15
     static let frozenRowSimilarity = 0.80
@@ -164,13 +170,84 @@ enum StitchEngine {
 
     // MARK: - 对齐（最长连续匹配段）
 
+    private struct RunStats {
+        let distinct: Int
+        let contrast: Double
+    }
+
+    /// 一行是否匹配：各桶灰度差绝对值的「平均值」不超过 rowMeanTolerance。
+    @inline(__always)
+    private static func rowMatches(_ rs: [UInt8], _ aBase: Int, _ ns: [UInt8], _ cBase: Int, _ b: Int) -> Bool {
+        var sum = 0
+        var k = 0
+        while k < b {
+            let d = Int(rs[aBase + k]) - Int(ns[cBase + k])
+            sum += d < 0 ? -d : d
+            k += 1
+        }
+        return Double(sum) <= rowMeanTolerance * Double(b)
+    }
+
+    /// 一次扫描里最长的一段「允许少量断点」的连续匹配。
+    @inline(__always)
+    private static func longestRun(n: Int, matches: (Int) -> Bool) -> (run: Int, start: Int, end: Int) {
+        var start = 0
+        var bad = 0
+        var best = 0
+        var bestStart = 0
+        var bestEnd = 0
+        var i = 0
+        while i < n {
+            if matches(i) {
+                bad = 0
+            } else {
+                bad += 1
+                if bad > maxGapRows { start = i + 1 }
+            }
+            let len = i - start + 1
+            if len > best { best = len; bestStart = start; bestEnd = i + 1 }
+            i += 1
+        }
+        return (best, bestStart, bestEnd)
+    }
+
+    /// 对齐段的区分度：不同行签名数 + 平均对比度，用来排除空白 / 纯色区。
+    private static func runStats(sig: FrameSig, start: Int, end: Int) -> RunStats? {
+        let b = sig.buckets
+        guard start < end, end <= sig.height else { return nil }
+        var seen = Set<UInt64>()
+        var contrastSum = 0.0
+        var count = 0
+        let step = max(1, (end - start) / 48)
+        var i = start
+        while i < end {
+            let base = i * b
+            var key: UInt64 = 0
+            var lo = 255
+            var hi = 0
+            var k = 0
+            while k < b {
+                let v = Int(sig.sig[base + k])
+                if v < lo { lo = v }
+                if v > hi { hi = v }
+                key = (key << 4) | UInt64(min(15, v >> 4))
+                k += 1
+            }
+            seen.insert(key)
+            contrastSum += Double(hi - lo)
+            count += 1
+            i += step
+        }
+        return RunStats(distinct: seen.count, contrast: count > 0 ? contrastSum / Double(count) : 0)
+    }
+
     /// `offset` 的含义：`next[i]` 显示的是 `reference[i + offset]` 的内容。
     static func align(reference: FrameSig, next: FrameSig) -> FrameAlignment? {
         let H = next.height
         guard reference.height == H, reference.width == next.width,
               reference.buckets == next.buckets else { return nil }
         let b = next.buckets
-        let minRun = max(90, Int(Double(H) * minimumRunFraction))
+        let minRun = max(60, Int(Double(H) * minimumRunFraction))
         guard H - minimumOffset >= minRun else { return nil }
 
         let rs = reference.sig
@@ -183,31 +260,12 @@ enum StitchEngine {
             // 更靠后的 offset 重叠只会更少，不可能超过已找到的最长段
             if H - offset <= longestSeen { break }
             let n = H - offset
-            var runStart = -1
-            var best = 0
-            var bestStart = 0
-            var bestEnd = 0
-            for i in 0..<n {
-                let aBase = (i + offset) * b
-                let cBase = i * b
-                var ok = true
-                var k = 0
-                while k < b {
-                    let d = Int(rs[aBase + k]) - Int(ns[cBase + k])
-                    if d > signatureTolerance || d < -signatureTolerance { ok = false; break }
-                    k += 1
-                }
-                if ok {
-                    if runStart < 0 { runStart = i }
-                    let len = i - runStart + 1
-                    if len > best { best = len; bestStart = runStart; bestEnd = i + 1 }
-                } else {
-                    runStart = -1
-                }
+            let r = longestRun(n: n) { i in
+                rowMatches(rs, (i + offset) * b, ns, i * b, b)
             }
-            if best >= minRun {
-                candidates.append((offset: offset, run: best, start: bestStart, end: bestEnd))
-                if best > longestSeen { longestSeen = best }
+            if r.run >= minRun {
+                candidates.append((offset: offset, run: r.run, start: r.start, end: r.end))
+                if r.run > longestSeen { longestSeen = r.run }
             }
             offset += 1
         }
@@ -216,13 +274,9 @@ enum StitchEngine {
         candidates.sort { $0.run > $1.run }
         for c in candidates.prefix(12) {
             // 细节检查：对齐段不能是空白（纯色）区域
-            var seen = Set<UInt64>()
-            var i = c.start
-            while i < c.end && seen.count < 16 {
-                seen.insert(next.hashes[i])
-                i += 1
-            }
-            guard seen.count >= 8 else { continue }
+            guard let stats = runStats(sig: next, start: c.start, end: c.end),
+                  stats.distinct >= minimumDistinctRows,
+                  stats.contrast >= minimumContrast else { continue }
 
             var sum = 0
             var n = 0
@@ -259,27 +313,25 @@ enum StitchEngine {
         let ns = next.sig
         var off = 0
         while off < minimumOffset && off < H {
-            var run = 0
-            var best = 0
             let n = H - off
-            for i in 0..<n {
-                let aBase = (i + off) * b
-                let cBase = i * b
-                var ok = true
-                var k = 0
-                while k < b {
-                    let d = Int(rs[aBase + k]) - Int(ns[cBase + k])
-                    if d > signatureTolerance || d < -signatureTolerance { ok = false; break }
-                    k += 1
-                }
-                if ok {
-                    run += 1
-                    if run > best { best = run }
+            var start = 0
+            var bad = 0
+            var best = 0
+            var i = 0
+            while i < n {
+                if rowMatches(rs, (i + off) * b, ns, i * b, b) {
+                    bad = 0
                 } else {
-                    run = 0
+                    bad += 1
+                    if bad > maxGapRows { start = i + 1 }
                 }
+                let len = i - start + 1
+                if len > best {
+                    best = len
+                    if best >= threshold { return true }
+                }
+                i += 1
             }
-            if best >= threshold { return true }
             off += 1
         }
         return false
