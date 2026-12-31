@@ -8,6 +8,7 @@ struct HomeView: View {
     @EnvironmentObject var model: LoomModel
     @Environment(\.scenePhase) private var scenePhase
     @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var showWizard = false
 
     var body: some View {
         NavigationStack {
@@ -62,6 +63,9 @@ struct HomeView: View {
             .fullScreenCover(item: $model.editSession) { s in
                 EditorView(session: s)
                     .environmentObject(model)
+            }
+            .fullScreenCover(isPresented: $showWizard) {
+                AutoSetupWizard()
             }
             .overlay(alignment: .bottom) {
                 if let t = model.toast {
@@ -140,21 +144,17 @@ struct HomeView: View {
 
     private var oneTapAutoCard: some View {
         Button {
-            if let u = LoomShortcutLink.importURL {
-                UIApplication.shared.open(u)
-            } else {
-                model.showToast("无法打开快捷指令导入链接。")
-            }
+            showWizard = true
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "bolt.badge.clock.fill")
                     .font(.title3)
                     .foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("一键装好「截屏时」自动化")
+                    Text("配置截图自动化")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                    Text("导入后到「快捷指令 → 自动化」打开开关即可")
+                    Text("5 步向导：装好快捷指令，连按截屏自动拼长图")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -168,7 +168,7 @@ struct HomeView: View {
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("一键装好截屏时自动化")
+        .accessibilityLabel("配置截图自动化")
     }
 
     private var manualCard: some View {
