@@ -154,7 +154,7 @@ struct HomeView: View {
                     Text("配置截图自动化")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                    Text("5 步向导：装好快捷指令，连按截屏自动拼长图")
+                    Text("4 步向导：装好快捷指令，连按截屏自动拼长图")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
