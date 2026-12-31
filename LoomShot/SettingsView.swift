@@ -9,7 +9,7 @@ struct SettingsView: View {
     @AppStorage(PrefKey.quality) private var qualityRaw: String = LoomQuality.original.rawValue
     @AppStorage(PrefKey.savePhotos) private var savePhotos: Bool = true
     @AppStorage(PrefKey.copyClipboard) private var copyClipboard: Bool = true
-    @AppStorage(PrefKey.deleteOriginals) private var deleteOriginals: Bool = true
+    @AppStorage(PrefKey.deleteOriginals) private var deleteOriginals: Bool = false
     @AppStorage(PrefKey.deleteAfterManual) private var deleteAfterManual: Bool = false
     @AppStorage(PrefKey.waitSeconds) private var waitSeconds: Double = 0
     @AppStorage(PrefKey.manualNotify) private var manualNotify: Bool = true
@@ -79,7 +79,7 @@ struct SettingsView: View {
                 } header: {
                     Text("输出")
                 } footer: {
-                    Text("PNG 无损保存；JPEG 使用 90% 编码质量，文件通常更小。原图清晰度配合 PNG 可避免有损编码。\n标准降低分辨率以节省内存；高清保留更多细节；原图按原始像素输出，超长图会占用较多内存。")
+                    Text("PNG 无损保存；JPEG 使用 90% 编码质量，文件通常更小。原图清晰度配合 PNG 可避免有损编码。\n标准降低分辨率以节省内存；高清保留更多细节；原图按原始像素输出，超长图会占用较多内存。\n「自动拼接后删除原图」只由 LoomShot 在 App 内删除本次参与拼接的截图，系统会弹出确认；快捷指令本身不会删除任何照片。")
                 }
 
                 Section {
@@ -150,7 +150,7 @@ struct AutomationGuideView: View {
                 .tint(.orange)
 
                 group("① 一键添加（推荐）") {
-                    step(1, "点上面的「一步步配置截图自动化」，跟着 5 步向导走完：下载快捷指令 → 打开快捷指令 → 打开「已启用」 → 允许删除时无须确认。")
+                    step(1, "点上面的「一步步配置截图自动化」，跟着向导走完：下载快捷指令 → 打开快捷指令 → 打开「已启用」。")
                     step(2, "快捷指令自带「截屏时」触发器，导入后在快捷指令里把「已启用」打开即可。")
                     step(3, "以后连续截 2 张以上，什么都不用按：自动拼成长图 → 存相册 + 进剪贴板，灵动岛和锁屏都有进度。")
                 }
@@ -169,7 +169,7 @@ struct AutomationGuideView: View {
                 .tint(.orange)
                 .disabled(importer.busy)
 
-                Text("说明：系统不允许从外部链接直接导入快捷指令，所以这里把 App 自带、已签名并内置「截屏时」触发器的快捷指令存进「文件」App（我的 iPhone → LoomShot），在「文件」里点一下它就能「添加快捷指令」。导入后去「设置 → App → 快捷指令 → 进阶」把「允许删除时无须确认」打开。")
+                Text("说明：系统不允许从外部链接直接导入快捷指令，所以这里把 App 自带、已签名并内置「截屏时」触发器的快捷指令存进「文件」App（我的 iPhone → LoomShot），在「文件」里点一下它就能「添加快捷指令」。这个快捷指令只会拼接长图，不会删除任何照片。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
 
