@@ -1,0 +1,63 @@
+name: LoomShot
+options:
+  bundleIdPrefix: com.luqingzi
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  LoomShot:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: LoomShot
+        excludes:
+          - "Info.plist"
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.luqingzi.loomshot
+        INFOPLIST_FILE: LoomShot/Info.plist
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+        SWIFT_STRICT_CONCURRENCY: minimal
+    dependencies:
+      - target: LoomShotWidget
+        embed: true
+
+  LoomShotWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: LoomShotWidget
+        excludes:
+          - "Info.plist"
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.luqingzi.loomshot.widget
+        PRODUCT_NAME: LoomShotWidget
+        INFOPLIST_FILE: LoomShotWidget/Info.plist
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: "NO"
+        SKIP_INSTALL: "YES"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+        SWIFT_STRICT_CONCURRENCY: minimal
+
+schemes:
+  LoomShot:
+    build:
+      targets:
+        LoomShot: all

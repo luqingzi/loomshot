@@ -1,0 +1,8 @@
+build/
+*.ipa
+*.xcresult
+.DS_Store
+Payload/
+build.log
+LoomShot.xcodeproj/
+xcuserdata/
