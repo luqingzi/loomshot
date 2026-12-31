@@ -37,6 +37,22 @@ final class ShortcutImportModel: ObservableObject {
     @Published var infoMessage: String?
     @Published var offerFilesApp = false
 
+    /// 本次点按钮后是否离开过 App（用来判断是不是真的跳到了「快捷指令」/「文件」）。
+    private var didLeave = false
+    private var bgObserver: NSObjectProtocol?
+
+    init() {
+        bgObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.didLeave = true }
+        }
+    }
+
+    deinit {
+        if let o = bgObserver { NotificationCenter.default.removeObserver(o) }
+    }
+
     /// 「文件」App 里可见的快捷指令文件位置：我的 iPhone → LoomShot。
     static var documentURL: URL? {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
@@ -74,6 +90,7 @@ final class ShortcutImportModel: ObservableObject {
             offerFilesApp = false
             return
         }
+        didLeave = false
         UIApplication.shared.open(file, options: [:]) { [weak self] ok in
             Task { @MainActor in
                 guard let self else { return }
@@ -82,6 +99,14 @@ final class ShortcutImportModel: ObservableObject {
                     self.infoMessage = Self.filesHint
                     self.offerFilesApp = true
                 }
+            }
+        }
+        // 兜底：1.2 秒后如果 App 还在前台、也没跳走过，说明系统没把文件交给「快捷指令」，
+        // 直接告诉用户文件在「文件」App 的哪里。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self else { return }
+            if self.infoTitle == nil && !self.didLeave && UIApplication.shared.applicationState == .active {
+                self.pointToFiles()
             }
         }
     }
