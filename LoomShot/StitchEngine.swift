@@ -3,32 +3,41 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
-/// 缩放后的灰度缩略图，用于快速比对。
-struct GrayThumb {
-    var w: Int
-    var h: Int
-    var px: [UInt8]
-}
-
 struct ShotProvider {
     let id: String
     let load: () -> CGImage?
 }
 
-enum StitchFailure: Error {
-    case tooFew
-    case sizeMismatch
-    case noContent
-    case composeFailed
-    case encodeFailed
-    case saveFailed
+/// 一张截图的全分辨率「行签名」：每行 12 个灰度桶 + 一个行哈希。
+/// 用它做最长连续匹配段搜索，比缩略图模板匹配稳得多：
+/// 不再依赖「固定的顶栏/底栏」假设，也能扛住大位移与重复内容。
+struct FrameSig {
+    let width: Int
+    let height: Int
+    let buckets: Int
+    let sig: [UInt8]      // height * buckets
+    let hashes: [UInt64]  // height
+}
+
+/// 相邻两张截图的对齐结果。
+struct FrameAlignment {
+    /// 下一张比上一张多露出的新内容行数（也就是滚动的像素数）。
+    let offset: Int
+    /// 对齐段在「下一张」坐标里的起止行（不含末尾）。
+    let contentTop: Int
+    let contentBottom: Int
+    let run: Int
+    let score: Double
 }
 
 struct StitchRunResult {
-    let record: ResultRecord
-    let plan: StitchPlan
+    let record: ResultRecord?
+    let plan: StitchPlan?
     let count: Int
-    let autoOK: Bool
+    /// 建议把 cutoff 推进到这批里的第几张（前缀消费数）。
+    let consumed: Int
+    let leftover: Int
+    let message: String
 }
 
 enum LoomError: LocalizedError {
@@ -52,6 +61,22 @@ enum LoomError: LocalizedError {
 }
 
 enum StitchEngine {
+
+    // MARK: - 参数
+
+    static let signatureBuckets = 12
+    static let signatureTolerance = 3
+    /// 比这更小的位移只可能是重复截图，不当成滚动。
+    static let minimumOffset = 40
+    /// 有效对齐段至少要有这么长（比例 + 下限）。
+    static let minimumRunFraction = 0.055
+    /// 对齐段的平均灰度桶差异上限。
+    static let maximumMeanDiff = 2.0
+    /// 小位移下匹配行占比超过这个比例就当成「重复截图」。
+    static let duplicateRunFraction = 0.15
+    static let frozenRowSimilarity = 0.80
+    static let sustainedChangeRows = 24
+    static let maxBandFraction = 0.35
 
     // MARK: - 编码 / 缩略图
 
@@ -86,200 +111,258 @@ enum StitchEngine {
         return ctx.makeImage()
     }
 
-    // MARK: - 灰度缩略图
+    // MARK: - 行签名
 
-    static func makeThumb(_ cg: CGImage, width: Int = 96) -> GrayThumb? {
-        let w = max(8, width)
-        let h = max(8, Int((Double(cg.height) * Double(w) / Double(max(cg.width, 1))).rounded()))
-        var data = [UInt8](repeating: 0, count: w * h)
-        let ok: Bool = data.withUnsafeMutableBytes { buf in
+    /// 全分辨率灰度绘制 → 每行 12 个桶的平均灰度 + FNV-1a 行哈希。
+    static func makeSig(_ cg: CGImage) -> FrameSig? {
+        let w = cg.width
+        let h = cg.height
+        guard w > 0, h > 0 else { return nil }
+        var gray = [UInt8](repeating: 0, count: w * h)
+        let ok: Bool = gray.withUnsafeMutableBytes { buf in
             guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h,
                                       bitsPerComponent: 8, bytesPerRow: w,
                                       space: CGColorSpaceCreateDeviceGray(),
                                       bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-            ctx.interpolationQuality = .medium
+            ctx.interpolationQuality = .none
             ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
             return true
         }
         guard ok else { return nil }
-        return GrayThumb(w: w, h: h, px: data)
-    }
 
-    // MARK: - 行差异
-
-    static func meanAbsDiff(_ a: GrayThumb, _ ya: Int, _ b: GrayThumb, _ yb: Int, rows: Int) -> Double {
-        guard rows > 0 else { return 0 }
-        let w = a.w
-        var sum = 0
-        var n = 0
-        a.px.withUnsafeBufferPointer { pa in
-            b.px.withUnsafeBufferPointer { pb in
-                for r in 0..<rows {
-                    let ia = (ya + r) * w
-                    let ib = (yb + r) * w
-                    if ia < 0 || ib < 0 || ia + w > a.px.count || ib + w > b.px.count { continue }
-                    for x in 0..<w {
-                        let d = Int(pa[ia + x]) - Int(pb[ib + x])
-                        sum += d < 0 ? -d : d
+        let b = signatureBuckets
+        var sig = [UInt8](repeating: 0, count: h * b)
+        var hashes = [UInt64](repeating: 0, count: h)
+        gray.withUnsafeBufferPointer { p in
+            for row in 0..<h {
+                let base = row * w
+                for k in 0..<b {
+                    let x0 = k * w / b
+                    let x1 = max(x0 + 1, (k + 1) * w / b)
+                    var sum = 0
+                    var n = 0
+                    var x = x0
+                    while x < x1 {
+                        sum += Int(p[base + x])
                         n += 1
+                        x += 1
                     }
+                    sig[row * b + k] = UInt8(clamping: sum / max(n, 1))
                 }
+                var hv: UInt64 = 0xcbf29ce484222325
+                var x = 0
+                while x < w {
+                    hv ^= UInt64(p[base + x])
+                    hv = hv &* 0x100000001b3
+                    x += 4
+                }
+                hashes[row] = hv
             }
         }
-        return n > 0 ? Double(sum) / Double(n) : 0
+        return FrameSig(width: w, height: h, buckets: b, sig: sig, hashes: hashes)
     }
 
-    /// 每张截图顶部/底部「固定不动」的界面条高度（缩略图行）。
-    static func fixedBands(_ thumbs: [GrayThumb]) -> (top: Int, bottom: Int) {
-        guard thumbs.count >= 2, let first = thumbs.first else { return (0, 0) }
-        let w = first.w
-        let h = first.h
-        let maxTop = max(1, Int(Double(h) * 0.18))
-        let maxBottom = max(1, Int(Double(h) * 0.18))
-        func fixed(_ r: Int) -> Bool {
-            var bad = 0
-            for x in 0..<w {
-                var mn = 255
-                var mx = 0
-                for t in thumbs {
-                    let v = Int(t.px[r * w + x])
-                    if v < mn { mn = v }
-                    if v > mx { mx = v }
+    // MARK: - 对齐（最长连续匹配段）
+
+    /// `offset` 的含义：`next[i]` 显示的是 `reference[i + offset]` 的内容。
+    static func align(reference: FrameSig, next: FrameSig) -> FrameAlignment? {
+        let H = next.height
+        guard reference.height == H, reference.width == next.width,
+              reference.buckets == next.buckets else { return nil }
+        let b = next.buckets
+        let minRun = max(90, Int(Double(H) * minimumRunFraction))
+        guard H - minimumOffset >= minRun else { return nil }
+
+        let rs = reference.sig
+        let ns = next.sig
+        var candidates: [(offset: Int, run: Int, start: Int, end: Int)] = []
+        var longestSeen = 0
+
+        var offset = minimumOffset
+        while offset + minRun <= H {
+            // 更靠后的 offset 重叠只会更少，不可能超过已找到的最长段
+            if H - offset <= longestSeen { break }
+            let n = H - offset
+            var runStart = -1
+            var best = 0
+            var bestStart = 0
+            var bestEnd = 0
+            for i in 0..<n {
+                let aBase = (i + offset) * b
+                let cBase = i * b
+                var ok = true
+                var k = 0
+                while k < b {
+                    let d = Int(rs[aBase + k]) - Int(ns[cBase + k])
+                    if d > signatureTolerance || d < -signatureTolerance { ok = false; break }
+                    k += 1
                 }
-                if mx - mn > 12 { bad += 1 }
+                if ok {
+                    if runStart < 0 { runStart = i }
+                    let len = i - runStart + 1
+                    if len > best { best = len; bestStart = runStart; bestEnd = i + 1 }
+                } else {
+                    runStart = -1
+                }
             }
-            return Double(bad) <= Double(w) * 0.25
+            if best >= minRun {
+                candidates.append((offset: offset, run: best, start: bestStart, end: bestEnd))
+                if best > longestSeen { longestSeen = best }
+            }
+            offset += 1
         }
-        var top = 0
-        while top < maxTop && fixed(top) { top += 1 }
-        var bottom = 0
-        while bottom < maxBottom && fixed(h - 1 - bottom) { bottom += 1 }
+        guard !candidates.isEmpty else { return nil }
+
+        candidates.sort { $0.run > $1.run }
+        for c in candidates.prefix(12) {
+            // 细节检查：对齐段不能是空白（纯色）区域
+            var seen = Set<UInt64>()
+            var i = c.start
+            while i < c.end && seen.count < 16 {
+                seen.insert(next.hashes[i])
+                i += 1
+            }
+            guard seen.count >= 8 else { continue }
+
+            var sum = 0
+            var n = 0
+            var r = c.start
+            while r < c.end {
+                let aBase = (r + c.offset) * b
+                let cBase = r * b
+                var k = 0
+                while k < b {
+                    let d = Int(rs[aBase + k]) - Int(ns[cBase + k])
+                    sum += d < 0 ? -d : d
+                    k += 1
+                }
+                n += b
+                r += 1
+            }
+            let mean = n > 0 ? Double(sum) / Double(n) : Double.infinity
+            guard mean <= maximumMeanDiff else { continue }
+            return FrameAlignment(offset: c.offset, contentTop: c.start, contentBottom: c.end,
+                                  run: c.run, score: 1 - mean / 255)
+        }
+        return nil
+    }
+
+    /// 小位移（0..<minimumOffset）里有大段相同 → 这张是重复截图。
+    static func isDuplicate(reference: FrameSig, next: FrameSig) -> Bool {
+        let H = next.height
+        guard reference.height == H, reference.width == next.width,
+              reference.buckets == next.buckets else { return false }
+        let b = next.buckets
+        let threshold = max(90, Int(Double(H) * duplicateRunFraction))
+        guard H - minimumOffset >= threshold else { return false }
+        let rs = reference.sig
+        let ns = next.sig
+        var off = 0
+        while off < minimumOffset && off < H {
+            var run = 0
+            var best = 0
+            let n = H - off
+            for i in 0..<n {
+                let aBase = (i + off) * b
+                let cBase = i * b
+                var ok = true
+                var k = 0
+                while k < b {
+                    let d = Int(rs[aBase + k]) - Int(ns[cBase + k])
+                    if d > signatureTolerance || d < -signatureTolerance { ok = false; break }
+                    k += 1
+                }
+                if ok {
+                    run += 1
+                    if run > best { best = run }
+                } else {
+                    run = 0
+                }
+            }
+            if best >= threshold { return true }
+            off += 1
+        }
+        return false
+    }
+
+    // MARK: - 冻结区（状态栏 / 导航栏 / 底栏）
+
+    /// 原地扫描：从头 / 尾开始，连续在每一张里都几乎不变的行。
+    static func frozenBands(sigs: [FrameSig]) -> (top: Int, bottom: Int) {
+        guard let ref = sigs.first, sigs.count >= 2 else { return (0, 0) }
+        let H = ref.height
+        let b = ref.buckets
+        let limit = Int(Double(H) * maxBandFraction)
+        let others = Array(sigs.dropFirst())
+        guard others.allSatisfy({ $0.height == H && $0.width == ref.width && $0.buckets == b }) else {
+            return (0, 0)
+        }
+        let rs = ref.sig
+
+        func frozen(_ row: Int) -> Bool {
+            let base = row * b
+            for s in others {
+                let os = s.sig
+                var same = 0
+                var k = 0
+                while k < b {
+                    let d = Int(rs[base + k]) - Int(os[base + k])
+                    if d <= 6 && d >= -6 { same += 1 }
+                    k += 1
+                }
+                if Double(same) / Double(b) < frozenRowSimilarity { return false }
+            }
+            return true
+        }
+
+        func bandLength(rowAt: (Int) -> Int) -> Int {
+            var lastFrozen = -1
+            var changed = 0
+            var idx = 0
+            while idx < limit {
+                if frozen(rowAt(idx)) {
+                    lastFrozen = idx
+                    changed = 0
+                } else {
+                    changed += 1
+                    if changed >= sustainedChangeRows { break }
+                }
+                idx += 1
+            }
+            return lastFrozen + 1
+        }
+
+        let top = bandLength(rowAt: { $0 })
+        let bottom = bandLength(rowAt: { H - 1 - $0 })
+        guard top + bottom < H else { return (0, 0) }
         return (top, bottom)
     }
 
-    // MARK: - 估算滚动距离（缩略图行）
-
-    static func estimateDelta(prev: GrayThumb, cur: GrayThumb, top: Int, bottom: Int) -> Int? {
-        let ct0 = top
-        let ct1 = cur.h - bottom
-        let pt0 = top
-        let pt1 = prev.h - bottom
-        let ch = ct1 - ct0
-        let ph = pt1 - pt0
-        guard ch > 24, ph > 24, ch == ph else { return nil }
-
-        // 内容完全一致 → 重复截图
-        if meanAbsDiff(prev, pt0, cur, ct0, rows: ch) < 1.5 { return 0 }
-
-        let tw = max(4, min(22, ch / 8))
-        var candidates: [(d: Int, score: Double)] = []
-
-        for f in [0.05, 0.20, 0.42, 0.68] {
-            let ts = ct0 + Int(Double(ch) * f)
-            guard ts + tw <= ct1 else { continue }
-            let dMax = min(ch - tw, ts - pt0)
-            guard dMax >= 1 else { continue }
-            var bestScore = Double.infinity
-            var bestD = 0
-            for d in 1...dMax {
-                let s = meanAbsDiff(cur, ts, prev, ts - d, rows: tw)
-                if s < bestScore { bestScore = s; bestD = d }
-            }
-            guard bestScore < 6.0 else { continue }
-            let full = meanAbsDiff(cur, ct0 + bestD, prev, pt0, rows: ch - bestD)
-            if full <= 5.5 {
-                candidates.append((bestD, full))
+    /// 由运动反推 + 原地冻结，两者取较小值（各自失败方向相反）。
+    static func stickyBands(sigs: [FrameSig], aligns: [FrameAlignment?],
+                            start: Int, end: Int) -> (top: Int, bottom: Int) {
+        guard start < sigs.count else { return (0, 0) }
+        let clampedEnd = min(end, sigs.count - 1)
+        let group = Array(sigs[start...max(start, clampedEnd)])
+        let frozen = frozenBands(sigs: group)
+        let height = sigs[start].height
+        var motionTop = Int.max
+        var motionBottom = Int.max
+        if clampedEnd > start {
+            for k in start..<clampedEnd {
+                guard let a = aligns[k] else { continue }
+                motionTop = min(motionTop, a.contentTop)
+                motionBottom = min(motionBottom, max(0, height - a.offset - a.contentBottom))
             }
         }
-
-        guard let best = candidates.min(by: { $0.score < $1.score }) else { return nil }
-        // 分数接近时优先更大的重叠（更小的 d）
-        let near = candidates.filter { $0.score <= best.score + 0.25 }
-        return near.map { $0.d }.min() ?? best.d
-    }
-
-    // MARK: - 全分辨率微调
-
-    private struct GrayBand {
-        var w: Int
-        var rows: Int
-        var px: [UInt8]
-    }
-
-    /// 横向缩到 maxWidth、纵向保持原样（行号即源像素行号），便于逐行对齐。
-    private static func grayBand(_ cg: CGImage, y: Int, height: Int, maxWidth: Int = 240) -> GrayBand? {
-        guard height > 0, y >= 0, y + height <= cg.height else { return nil }
-        let w = max(8, min(maxWidth, cg.width))
-        guard let crop = cg.cropping(to: CGRect(x: 0, y: y, width: cg.width, height: height)) else { return nil }
-        var data = [UInt8](repeating: 0, count: w * height)
-        let ok: Bool = data.withUnsafeMutableBytes { buf in
-            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: height,
-                                      bitsPerComponent: 8, bytesPerRow: w,
-                                      space: CGColorSpaceCreateDeviceGray(),
-                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-            ctx.interpolationQuality = .medium
-            ctx.draw(crop, in: CGRect(x: 0, y: 0, width: w, height: height))
-            return true
-        }
-        guard ok else { return nil }
-        return GrayBand(w: w, rows: height, px: data)
-    }
-
-    /// 在缩略图估算值附近，用全分辨率条带把偏移量精修到像素级。
-    static func refineDelta(prev: CGImage, cur: CGImage, approx: Int, top: Int, bottom: Int) -> Int {
-        let H = cur.height
-        let C = H - top - bottom
-        guard C > 40 else { return approx }
-        let overlap = C - approx
-        guard overlap > 20 else { return approx }
-        let bandH = min(24, max(4, overlap / 4))
-        let maxD = min(16, max(0, (overlap - bandH) / 2 - 1))
-        guard maxD > 0 else { return approx }
-        // cur 的条带固定在重叠区中部；prev 的条带覆盖 ±maxD 的所有候选
-        let rCur = top + approx + max(0, (overlap - bandH) / 2)
-        let prevStart = rCur - (approx + maxD)
-        guard prevStart >= top, rCur + bandH <= H - bottom,
-              prevStart + bandH + 2 * maxD <= H - bottom else { return approx }
-        guard let curBand = grayBand(cur, y: rCur, height: bandH),
-              let prevBand = grayBand(prev, y: prevStart, height: bandH + 2 * maxD) else { return approx }
-        guard curBand.rows == bandH, prevBand.rows == bandH + 2 * maxD, curBand.w == prevBand.w else { return approx }
-        let rows = curBand.rows
-        let w = curBand.w
-
-        var bestD = approx
-        var bestScore = Double.infinity
-        curBand.px.withUnsafeBufferPointer { pc in
-            prevBand.px.withUnsafeBufferPointer { pp in
-                for off in 0...2 * maxD {
-                    // prev 候选行 = prevStart + off + r，对应 δ = approx + maxD - off
-                    var sum = 0
-                    var n = 0
-                    for r in 0..<rows {
-                        let ib = (off + r) * w
-                        let ia = r * w
-                        var c = 0
-                        while c < w {
-                            let d = Int(pc[ia + c]) - Int(pp[ib + c])
-                            sum += d < 0 ? -d : d
-                            n += 1
-                            c += 2
-                        }
-                    }
-                    let score = n > 0 ? Double(sum) / Double(n) : 0
-                    if score < bestScore {
-                        bestScore = score
-                        bestD = approx + maxD - off
-                    }
-                }
-            }
-        }
-        guard bestScore < 12 else { return approx }
-        return max(1, bestD)
+        let top = motionTop == Int.max ? frozen.top : min(frozen.top, motionTop)
+        let bottom = motionBottom == Int.max ? frozen.bottom : min(frozen.bottom, motionBottom)
+        return (max(0, top), max(0, bottom))
     }
 
     // MARK: - 合成
 
-    /// 合成。`images` 依次对应 `plan.kept`；offsets 长度 = images.count - 1（-1 视为无重叠，整段保留）。
+    /// 合成。`images` 依次对应对齐结果；offsets 长度 = images.count - 1（-1 视为无重叠，整段保留）。
     ///
     /// 采用「顶部裁切」参数化：前 n-1 张各保留顶部 δ_{i+1} 行，最后一张保留完整内容区 C 行。
     /// 这样第 i 条接缝的位置就是 δ_1 + … + δ_i，拖动接缝时手柄能精确跟手。
@@ -327,102 +410,153 @@ enum StitchEngine {
 
     // MARK: - 管线
 
-    /// 对一组截图执行：分析 → 合成 → 编码 → 入库。`providers` 按时间正序。
-    static func run(providers: [ShotProvider], format: LoomImageFormat, quality: LoomQuality, maxCount: Int = 60, onProgress: ((Int, Int) -> Void)? = nil) throws -> StitchRunResult {
+    /// 对一组截图执行：行签名 → 最长连续对齐 → 合成 → 编码 → 入库。`providers` 按时间正序。
+    static func run(providers: [ShotProvider], format: LoomImageFormat, quality: LoomQuality,
+                    maxCount: Int = 60, onProgress: ((Int, Int) -> Void)? = nil) throws -> StitchRunResult {
         guard providers.count >= 2 else { throw LoomError.tooFew }
         let chosen = Array(providers.suffix(maxCount))
+        let totalSteps = max(1, chosen.count * 2)
 
-        // Pass 1：缩略图 + 尺寸
-        var thumbs: [GrayThumb] = []
+        // Pass 1：全分辨率行签名
+        var sigs: [FrameSig] = []
+        var frameIdx: [Int] = []
         var width = 0
         var height = 0
-        var ids: [String] = []
-        let totalSteps = chosen.count * 2
-        var p1 = 0
-        for p in chosen {
-            p1 += 1
-            onProgress?(p1, totalSteps)
-            guard let cg = p.load(), let t = makeThumb(cg) else { continue }
+        for (k, p) in chosen.enumerated() {
+            onProgress?(k + 1, totalSteps)
+            guard let cg = p.load(), let s = makeSig(cg) else { continue }
             if width == 0 {
                 width = cg.width
                 height = cg.height
             } else if cg.width != width || cg.height != height {
                 throw LoomError.sizeMismatch
             }
-            thumbs.append(t)
-            ids.append(p.id)
+            sigs.append(s)
+            frameIdx.append(k)
         }
-        guard thumbs.count >= 2 else { throw LoomError.tooFew }
-        guard let first = thumbs.first else { throw LoomError.tooFew }
-        let bands = fixedBands(thumbs)
-        let topThumb = bands.top
-        let bottomThumb = bands.bottom
-        let hThumb = first.h
-        let topPx = Int((Double(topThumb) * Double(height) / Double(max(hThumb, 1))).rounded())
-        let bottomPx = Int((Double(bottomThumb) * Double(height) / Double(max(hThumb, 1))).rounded())
-        let C = height - topPx - bottomPx
-        guard C > 20 else { throw LoomError.noContent }
+        guard sigs.count >= 2 else { throw LoomError.tooFew }
 
-        // 偏移估算（缩略图 → 像素）
-        var deltas: [Int] = []
-        var keptIdx: [Int] = [0]
-        for i in 1..<thumbs.count {
-            guard let dThumb = estimateDelta(prev: thumbs[i - 1], cur: thumbs[i], top: topThumb, bottom: bottomThumb) else {
-                // 未能对齐：保留，δ 记为 -1
-                keptIdx.append(i)
-                deltas.append(-1)
+        // 相邻对齐 / 重复判定
+        var aligns: [FrameAlignment?] = []
+        var dups: [Bool] = []
+        for i in 0..<(sigs.count - 1) {
+            if let a = align(reference: sigs[i], next: sigs[i + 1]) {
+                aligns.append(a)
+                dups.append(false)
+            } else {
+                aligns.append(nil)
+                dups.append(isDuplicate(reference: sigs[i], next: sigs[i + 1]))
+            }
+        }
+
+        // 切分连续对齐的组
+        var runs: [(start: Int, end: Int)] = []
+        var i = 0
+        while i < sigs.count {
+            var j = i
+            while j < sigs.count - 1 && (aligns[j] != nil || dups[j]) { j += 1 }
+            runs.append((start: i, end: j))
+            i = j + 1
+        }
+
+        // 选最长、且含真实滚动的组（同长取靠后的）
+        var group: (start: Int, end: Int)? = nil
+        for r in runs {
+            guard r.end > r.start else { continue }
+            var hasAlign = false
+            for k in r.start..<r.end where aligns[k] != nil { hasAlign = true; break }
+            guard hasAlign else { continue }
+            if let cur = group {
+                if (r.end - r.start) >= (cur.end - cur.start) { group = r }
+            } else {
+                group = r
+            }
+        }
+
+        guard var g = group else {
+            let msg = "这批截图没有可拼接的重叠内容，已跳过。"
+            return StitchRunResult(record: nil, plan: nil, count: 0,
+                                   consumed: chosen.count, leftover: 0, message: msg)
+        }
+
+        // 冻结区 + 位移合法性（位移超过内容区 = 没有重叠，把组截断到那里）
+        var top = 0
+        var bottom = 0
+        var C = 0
+        var pass = 0
+        while true {
+            pass += 1
+            let bands = stickyBands(sigs: sigs, aligns: aligns, start: g.start, end: g.end)
+            top = bands.top
+            bottom = bands.bottom
+            C = height - top - bottom
+            guard C > 20 else { throw LoomError.noContent }
+            var cut = g.end
+            for k in g.start..<g.end {
+                if let a = aligns[k], a.offset > C { cut = k; break }
+            }
+            if cut < g.end {
+                g.end = cut
+                if g.end <= g.start { break }
+                if pass < 4 { continue }
+            }
+            break
+        }
+        guard g.end > g.start, C > 20 else {
+            let msg = "这批截图没有可拼接的重叠内容，已跳过。"
+            return StitchRunResult(record: nil, plan: nil, count: 0,
+                                   consumed: frameIdx[min(g.end, sigs.count - 1)] + 1,
+                                   leftover: 0, message: msg)
+        }
+
+        // 组内去重并生成位移
+        var keptSig: [Int] = [g.start]
+        var offsets: [Int] = []
+        var k = g.start + 1
+        while k <= g.end {
+            if dups[k - 1] {
+                k += 1
                 continue
             }
-            if dThumb == 0 { continue }  // 重复截图
-            let ch = thumbs[i].h - topThumb - bottomThumb
-            var dPx = Int((Double(dThumb) * Double(C) / Double(max(ch, 1))).rounded())
-            dPx = max(1, min(dPx, C - 1))
-            keptIdx.append(i)
-            deltas.append(dPx)
+            if let a = aligns[k - 1] {
+                offsets.append(max(1, min(a.offset, C)))
+                keptSig.append(k)
+            }
+            k += 1
         }
-        guard keptIdx.count >= 2 else { throw LoomError.tooFew }
+        guard keptSig.count >= 2 else {
+            let msg = "这批截图没有可拼接的重叠内容，已跳过。"
+            return StitchRunResult(record: nil, plan: nil, count: 0,
+                                   consumed: frameIdx[g.end] + 1, leftover: 0, message: msg)
+        }
 
-        // Pass 2：精修 + 合成
+        // Pass 2：加载参与合成的图 → 合成 → 编码 → 入库
         let scale = outputScale(width: width, quality: quality)
         let outW = max(1, Int((CGFloat(width) * scale).rounded()))
-
-        // 精修需要相邻两张全分辨率图；这里直接逐张加载并在合成时使用同一张图
         var images: [CGImage] = []
-        var refined: [Int] = []
-        var prevImage: CGImage? = nil
-        for (k, idx) in keptIdx.enumerated() {
-            onProgress?(chosen.count + k + 1, totalSteps)
-            let p = chosen[idx]
-            guard let cg = p.load() else {
-                // 缺图：整段放弃
-                throw LoomError.noContent
-            }
-            if k == 0 {
-                images.append(cg)
-                prevImage = cg
-                continue
-            }
-            var d = deltas[k - 1]
-            if d > 0, let prev = prevImage {
-                d = refineDelta(prev: prev, cur: cg, approx: d, top: topPx, bottom: bottomPx)
-            }
-            refined.append(d)
+        for (n, si) in keptSig.enumerated() {
+            onProgress?(min(totalSteps, chosen.count + n + 1), totalSteps)
+            guard let cg = chosen[frameIdx[si]].load() else { throw LoomError.noContent }
             images.append(cg)
-            prevImage = cg
         }
 
-        let full = try compose(images: images, top: topPx, bottom: bottomPx, offsets: refined, scale: scale, outputWidth: outW)
+        let full = try compose(images: images, top: top, bottom: bottom, offsets: offsets, scale: scale, outputWidth: outW)
         guard let data = encode(full, format: format) else { throw LoomError.encodeFailed }
 
-        let plan = StitchPlan(top: topPx, bottom: bottomPx, kept: keptIdx, offsets: refined)
-        let autoOK = refined.allSatisfy { $0 > 0 }
-        let keptIDs = keptIdx.map { chosen[$0].id }
-        guard let rec = LoomStore.createRecord(cgImage: full, data: data, format: format, count: keptIdx.count,
-                                               assetIDs: keptIDs, top: topPx, bottom: bottomPx,
-                                               offsets: refined, sourceWidth: width, sourceHeight: height) else {
+        let keptIdx = keptSig.map { frameIdx[$0] }
+        let plan = StitchPlan(top: top, bottom: bottom, kept: keptIdx, offsets: offsets)
+        let keptIDs = keptSig.map { chosen[frameIdx[$0]].id }
+        guard let rec = LoomStore.createRecord(cgImage: full, data: data, format: format, count: keptSig.count,
+                                               assetIDs: keptIDs, top: top, bottom: bottom,
+                                               offsets: offsets, sourceWidth: width, sourceHeight: height) else {
             throw LoomError.saveFailed
         }
-        return StitchRunResult(record: rec, plan: plan, count: keptIdx.count, autoOK: autoOK)
+        let consumed = frameIdx[min(g.end, sigs.count - 1)] + 1
+        let leftover = max(0, chosen.count - consumed)
+        var msg = "已拼接 \(keptSig.count) 张截图。"
+        if leftover > 0 { msg += "另有 \(leftover) 张没有重叠，留待下次。" }
+        return StitchRunResult(record: rec, plan: plan, count: keptSig.count,
+                               consumed: consumed, leftover: leftover, message: msg)
     }
 
     static func outputScale(width: Int, quality: LoomQuality) -> CGFloat {
