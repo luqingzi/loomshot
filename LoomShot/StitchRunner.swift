@@ -64,22 +64,21 @@ enum StitchRunner {
                 }
             }.value
 
-            let rec = res.record
-            let recData = (try? Data(contentsOf: LoomStore.imageURL(rec))) ?? Data()
+            let consumedCount = max(1, min(res.consumed, assets.count))
+            let nextCutoff = (assets[consumedCount - 1].creationDate ?? Date()).addingTimeInterval(0.001)
 
-            if !res.autoOK {
-                // 部分截图无法自动对齐 → 留草稿给手动拼接
-                let draft = DraftRecord(id: UUID(), createdAt: Date(), assetIDs: res.plan.kept.map { assets[$0].localIdentifier },
-                                        top: res.plan.top, bottom: res.plan.bottom, offsets: res.plan.offsets,
-                                        sourceWidth: res.record.sourceWidth, sourceHeight: res.record.sourceHeight,
-                                        note: "有 \(res.plan.offsets.filter { $0 < 0 }.count) 处未能自动对齐，请手动微调")
-                LoomStore.saveDraft(draft)
-                Pref.cutoff = (assets.last?.creationDate ?? Date()).addingTimeInterval(0.001)
-                Pref.lastStatus = "有截图未能自动对齐，已保存为手动拼接草稿。"
-                StitchActivityManager.shared.finish(phase: "failed", message: "需要手动对齐", total: assets.count)
-                NotificationService.notify(title: "需要手动拼接", body: "有截图未能自动对齐，点开 LoomShot 手动微调。")
-                return Outcome(record: rec, draft: draft, message: Pref.lastStatus, stitched: false, needManual: true)
+            guard let rec = res.record else {
+                // 这批截图里没有能对齐的重叠（比如不相关的截图），跳过它们
+                Pref.cutoff = nextCutoff
+                Pref.lastStatus = res.message
+                StitchActivityManager.shared.finish(phase: "failed", message: "没有可拼接的截图", total: assets.count)
+                if Pref.manualNotify {
+                    NotificationService.notify(title: "没有找到可拼接的截图", body: res.message)
+                }
+                return Outcome(message: res.message)
             }
+
+            let recData = (try? Data(contentsOf: LoomStore.imageURL(rec))) ?? Data()
 
             var actions: [String] = []
             var savedToPhotos = false
@@ -93,15 +92,17 @@ enum StitchRunner {
                 copied = true
                 actions.append("已复制到剪贴板")
             }
-            let msg = "长图" + (actions.isEmpty ? "已生成。" : actions.joined(separator: "并") + "。")
+            var msg = "长图" + (actions.isEmpty ? "已生成。" : actions.joined(separator: "并") + "。")
+            if res.leftover > 0 { msg += "另有 \(res.leftover) 张没有重叠。" }
             Pref.lastStatus = msg
-            Pref.cutoff = (assets.last?.creationDate ?? Date()).addingTimeInterval(0.001)
+            Pref.cutoff = nextCutoff
             LoomStore.clearDraft()
 
             if Pref.deleteOriginals && (savedToPhotos || copied) && !fromIntent {
                 // v1.3.3：绝不由快捷指令「删除照片」（相册筛选条件不可靠，曾误删整个相册）。
                 // 只在 App 内运行且用户明确开启「自动拼接后删除原图」时，由 App 删除这一批参与拼接的截图（系统会弹确认）。
-                await PhotoService.delete(assets: assets)
+                let used = Array(assets.prefix(consumedCount))
+                if !used.isEmpty { await PhotoService.delete(assets: used) }
             }
 
             StitchActivityManager.shared.finish(phase: "done", message: msg + " \(rec.width)×\(rec.height)", total: assets.count)
@@ -118,36 +119,43 @@ enum StitchRunner {
 
     /// 用用户选中的图片数据执行自动分析。
     static func analyze(images: [CGImage], ids: [String]) -> (plan: StitchPlan, width: Int, height: Int)? {
-        var thumbs: [GrayThumb] = []
-        let w0 = images.first?.width ?? 0
-        let h0 = images.first?.height ?? 0
+        guard images.count >= 2 else { return nil }
+        let w0 = images[0].width
+        let h0 = images[0].height
+        var sigs: [FrameSig] = []
         for img in images {
-            guard img.width == w0, img.height == h0, let t = StitchEngine.makeThumb(img) else { return nil }
-            thumbs.append(t)
+            guard img.width == w0, img.height == h0, let s = StitchEngine.makeSig(img) else { return nil }
+            sigs.append(s)
         }
-        guard thumbs.count >= 2 else { return nil }
-        let bands = StitchEngine.fixedBands(thumbs)
-        let hThumb = thumbs[0].h
-        let topPx = Int((Double(bands.top) * Double(h0) / Double(max(hThumb, 1))).rounded())
-        let bottomPx = Int((Double(bands.bottom) * Double(h0) / Double(max(hThumb, 1))).rounded())
-        let C = h0 - topPx - bottomPx
+        var aligns: [FrameAlignment?] = []
+        for i in 0..<(sigs.count - 1) {
+            aligns.append(StitchEngine.align(reference: sigs[i], next: sigs[i + 1]))
+        }
+        let bands = StitchEngine.stickyBands(sigs: sigs, aligns: aligns, start: 0, end: sigs.count - 1)
+        let top = bands.top
+        let bottom = bands.bottom
+        let C = h0 - top - bottom
         guard C > 20 else { return nil }
+
         var kept: [Int] = [0]
         var offsets: [Int] = []
-        for i in 1..<thumbs.count {
-            guard let dThumb = StitchEngine.estimateDelta(prev: thumbs[i - 1], cur: thumbs[i], top: bands.top, bottom: bands.bottom) else {
-                kept.append(i)
-                offsets.append(-1)
+        for k in 1..<sigs.count {
+            if let a = aligns[k - 1] {
+                if a.offset <= C {
+                    offsets.append(max(1, a.offset))
+                    kept.append(k)
+                } else {
+                    offsets.append(-1)
+                    kept.append(k)
+                }
+            } else if StitchEngine.isDuplicate(reference: sigs[k - 1], next: sigs[k]) {
                 continue
+            } else {
+                offsets.append(-1)
+                kept.append(k)
             }
-            if dThumb == 0 { continue }
-            let ch = thumbs[i].h - bands.top - bands.bottom
-            var d = Int((Double(dThumb) * Double(C) / Double(max(ch, 1))).rounded())
-            d = max(1, min(d, C - 1))
-            kept.append(i)
-            offsets.append(d)
         }
-        let plan = StitchPlan(top: topPx, bottom: bottomPx, kept: kept, offsets: offsets)
+        let plan = StitchPlan(top: top, bottom: bottom, kept: kept, offsets: offsets)
         return (plan, w0, h0)
     }
 }
