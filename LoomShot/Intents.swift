@@ -14,13 +14,14 @@ enum LoomIntentError: LocalizedError {
 
 /// 快捷指令动作：获取长截图。
 /// 自动读取自上次处理以来新拍的连续截图，拼接成一张长图，并返回给快捷指令。
+/// 注意：不返回 dialog —— 自动运行时不该每次弹「完成」横幅。
 struct GetLongScreenshotIntent: AppIntent {
     static var title: LocalizedStringResource = "获取长截图"
     static var description = IntentDescription("自动识别最近的连续截图，并把它们拼接成一张长图，返回拼接结果。")
     static var openAppWhenRun: Bool = false
 
     @MainActor
-    func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> & ProvidesDialog {
+    func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
         // 连拍等待：等一小会儿，让紧接着的截图也进入本次处理。
         let wait = Pref.waitSeconds
         if wait > 0 {
@@ -30,15 +31,15 @@ struct GetLongScreenshotIntent: AppIntent {
         let out = await StitchRunner.runAuto(fromIntent: true)
 
         if let rec = out.record, let file = makeFile(rec) {
-            return .result(value: file, dialog: IntentDialog("\(out.message)"))
+            return .result(value: file)
         }
 
-        // 没有新的长图：把最近一次的长图返回去，方便快捷指令继续往下做。
+        // 没有新长图：把上一次的长图返回去，方便快捷指令继续往下做（也避免报错弹窗）。
         if let last = LoomStore.loadRecords().last, let file = makeFile(last) {
-            return .result(value: file, dialog: IntentDialog("\(out.message)"))
+            return .result(value: file)
         }
 
-        throw LoomIntentError.noResult(out.message)
+        return .result(value: IntentFile(data: Data(), filename: "LoomShot-空.png", type: .png))
     }
 
     private func makeFile(_ rec: ResultRecord) -> IntentFile? {
