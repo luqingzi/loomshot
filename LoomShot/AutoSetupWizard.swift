@@ -5,8 +5,10 @@ import UIKit
 struct AutoSetupWizard: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var page = 0
+    @State private var pendingAdvance = false
 
     private let stepCount = 5
 
@@ -51,6 +53,14 @@ struct AutoSetupWizard: View {
             actionButton
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && pendingAdvance {
+                pendingAdvance = false
+                if page < stepCount - 1 {
+                    withAnimation { page += 1 }
+                }
+            }
+        }
     }
 
     // MARK: - 顶部
@@ -153,26 +163,18 @@ struct AutoSetupWizard: View {
     private func handleAction() {
         switch page {
         case 0:
+            pendingAdvance = true
             if let u = LoomShortcutLink.importURL { openURL(u) }
-            advance(after: 0.7)
         case 1:
+            pendingAdvance = true
             if let u = URL(string: "shortcuts://") { openURL(u) }
-            advance(after: 0.7)
         case 2:
             withAnimation { page = 3 }
         case 3:
+            pendingAdvance = true
             if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) }
-            advance(after: 0.7)
         default:
             dismiss()
-        }
-    }
-
-    private func advance(after delay: Double) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            if page < stepCount - 1 {
-                withAnimation { page += 1 }
-            }
         }
     }
 }
